@@ -243,9 +243,12 @@ return view.extend({
 			if (addr && net.getName() !== 'ow_wg') addresses.push(E('p', {}, ['WAN IPv6 ', E('code', {}, addr), ' · ' + net.getName()]));
 		});
 		if (!addresses.length) addresses.push(E('p', {}, _('WAN-адрес пока не получен.')));
+		var vpn = this.status.vpn_address;
 		return E('div', { 'class': 'ow-panel' }, [
 			E('h4', {}, _('Адреса роутера')),
-			lanAddr ? E('p', {}, ['LAN IPv4 ', E('code', {}, lanAddr), ' · ' + _('Адрес для входа из локальной сети')]) : null
+			lanAddr ? E('p', {}, ['LAN IPv4 ', E('code', {}, lanAddr), ' · ' + _('Адрес для входа из локальной сети')]) : null,
+			vpn ? E('p', {}, [_('Внутренний адрес WireGuard') + ' ', E('code', {}, vpn)]) :
+				E('p', {}, _('Внутренний VPN-IP появится после подключения WireGuard.'))
 		].concat(addresses, E('p', { 'class': 'ow-muted ow-small' },
 			_('Для доступа через интернет требуется отдельно настроенное защищённое подключение.'))));
 	},

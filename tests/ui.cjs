@@ -117,6 +117,13 @@ async function diagnosticPage(data) {
   assert.match(screen.root.textContent, /2001:db8::2 · wan6/);
   assert.match(screen.root.textContent, /LAN IPv4 192\.168\.1\.1/);
   assert.doesNotMatch(screen.root.textContent, /\[object HTMLParagraphElement\]/);
+  assert.match(screen.root.textContent, /VPN-IP появится после подключения WireGuard/);
+  state.vpn_address = '10.23.1.42';
+  await screen.update();
+  assert.match(screen.root.textContent, /Внутренний адрес WireGuard 10\.23\.1\.42/);
+  delete state.vpn_address;
+  await screen.update();
+  assert.doesNotMatch(screen.root.textContent, /10\.23\.1\.42/);
   assert.equal(screen.root.querySelector('input[type=checkbox]').checked, false, 'false autostart must stay unchecked');
   screen.root.querySelector('input[type=checkbox]').click();
   await click('Сохранить настройки');

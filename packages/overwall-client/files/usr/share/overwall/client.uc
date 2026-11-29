@@ -254,6 +254,7 @@ function command(action, input) {
 			info.vless_probe_failed = (store.read('health', true)?.failures || 0) >= 3;
 			info.diagnostic_address = store.read('diagnostic', true)?.address;
 		}
+		if (info.state == 'connected' && info.protocol == 'wireguard') info.vpn_address = network.wireguardAddress();
 		return { ...info, version: VERSION, network: state.network, autostart: state.autostart, protected: !!state.protected, selected: state.selected, node: state.node || 0, signed_in: !!store.read('session'), portal: store.read('portal', true), release_pending: !!store.read('wg-binding')?.pending, notice: store.read('notice', true), sources: map(state.sources, source => ({ id: source.id, name: source.name, kind: source.kind, updated_at: source.updated_at, access: source.access, email: source.email, wireguard: source.wireguard ? {state:source.wireguard.state,traffic_unlimited:source.wireguard.traffic_unlimited,device_limit:source.wireguard.device_limit} : null, usage: source.usage, nodes: map(source.nodes, node => ({ name: node.name, protocol: node.protocol, slot: node.slot, location: node.location, ownership: node.ownership, state: node.state, details: node.configuration ? {address:node.configuration.interface.Address,dns:node.configuration.interface.DNS,endpoint:node.configuration.peers[0].Endpoint} : null })) })) };
 	}
 	if (action == 'add') {

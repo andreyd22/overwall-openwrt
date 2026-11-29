@@ -11,4 +11,5 @@ function stop() {}
 function connect() { executions++; if (fails) die('Cannot start'); }
 function controls(ok,cause,fail) { probes=ok;fault=cause;fails=fail; }
 function starts() { return executions; }
-export { healthy, vlessFault, wanRouteAvailable, diagnose as diagnostic, portal, closePortal, guard, stop, connect, controls, starts };
+function wireguardAddress() { return '10.23.1.42'; }
+export { healthy, vlessFault, wanRouteAvailable, diagnose as diagnostic, portal, closePortal, guard, stop, connect, controls, starts, wireguardAddress };
