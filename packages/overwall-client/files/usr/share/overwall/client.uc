@@ -35,6 +35,22 @@ function current(state) {
 	for (let source in state.sources) if (source.id == state.selected) return source;
 	return null;
 }
+function wireguardReady() {
+	for (let source in store.state().sources) {
+		for (let node in source.nodes || []) {
+			if (node.protocol != 'wireguard') continue;
+			if (source.kind == 'wireguard' ||
+				(source.kind == 'overwall' && source.wireguard?.access?.state == 'active' &&
+				node.state == 'available' && index(['free', 'mine'], node.ownership?.state) >= 0)) return true;
+		}
+	}
+	return false;
+}
+function restrict(reason, protocol, connection) {
+	store.write('intent', { protocol }, true);
+	network.portal(reason, reason == 'traffic_exhausted' && protocol == 'vless' && wireguardReady());
+	store.write('connection', { ...connection, state: 'restricted', protocol }, true);
+}
 function checkedName(name) {
 	if (type(name) != 'string' || !length(trim(name)) || length(name) > 100 || match(name, /[[:cntrl:]]/)) die('Enter a name (1–100 characters)');
 	return trim(name);
@@ -114,13 +130,13 @@ function connect(booting) {
 		else node = source.nodes[index];
 		if (!node) die('Server list changed; select a server again');
 		if (node.protocol == 'vless' && source.access.state != 'active') {
-			store.write('intent', { protocol: node.protocol }, true);
-			network.portal(source.access.state); return;
+			restrict(source.access.state, node.protocol, null);
+			return;
 		}
 		if (node.protocol == 'wireguard') {
 			if (source.wireguard.state == 'access_required') {
-				store.write('intent', { protocol: node.protocol }, true);
-				network.portal('access_required'); return;
+				restrict('access_required', node.protocol, null);
+				return;
 			}
             let session = store.read('session');
             // Persist intent before HTTP so a lost claim ACK is recoverable.
@@ -163,6 +179,14 @@ function autostart() {
 		// WAN and the account API can become available after procd starts.
 	}
 }
+function resumePortal(portal) {
+	try { connect(true); }
+	catch (e) {
+		// A partially failed start may have already stopped the local page.
+		if (!store.read('portal', true)) network.portal(portal.reason, portal.wireguard);
+		die('Connection failed');
+	}
+}
 function tick() {
  if (store.foregroundWaiting()) return;
  // Bound background lock occupancy; foreground API requests retain their timeout.
@@ -175,16 +199,22 @@ function tick() {
 	if (last && time() - last.at < (portal ? 15 : 60)) return;
 	store.write('poll', { at: time() }, true);
 	if (!connection && !portal) return;
+	if (portal?.reason == 'wan_unavailable' && !network.wanRouteAvailable()) return;
+	if (portal && source && source.kind != 'overwall' && connection?.protocol == 'vless') {
+		try { resumePortal(portal); } catch (_) {}
+		return;
+	}
 	if (source?.kind == 'overwall') {
 		try {
 			source = refreshAccount();
 			let protocol = connection?.protocol || store.read('intent', true)?.protocol || 'vless';
 			let allowed = protocol == 'wireguard' ? source.wireguard.state != 'access_required' : source.access.state == 'active';
 			if (!allowed) {
-				store.write('intent', { protocol }, true);
-				if (!portal) network.portal(protocol == 'wireguard' ? 'access_required' : source.access.state);
-				store.write('connection', { ...connection, state: 'restricted', protocol }, true);
-			} else if (portal) connect();
+				restrict(protocol == 'wireguard' ? 'access_required' : source.access.state, protocol, connection);
+				return;
+			}
+			if (portal) { resumePortal(portal); return; }
+			if (store.read('notice', true)) store.remove('notice', true);
 		} catch (_) {
 			// Unknown API status never turns into a payment/traffic error.
 			store.write('notice', { error: 'Account status unavailable; existing authorization preserved', at: time() }, true);
@@ -193,17 +223,16 @@ function tick() {
  if (connection?.state == 'connected' && !store.read('portal', true)) {
   let previous = store.read('health', true), good = network.healthy(connection.protocol);
   if (store.foregroundWaiting()) return;
-  let checked_at = time();
   let failures = good ? 0 : (previous?.failures || 0) + 1;
-  let restart_at = good ? null : previous?.restart_at;
-  if (failures >= 3 && connection.protocol == 'vless') {
-   if (!restart_at || checked_at - restart_at >= 300) {
-    restart_at = checked_at;
-    network.restartVless();
-   }
-  }
-  store.write('health', { failures, checked_at, healthy: good, restart_at }, true);
-  if (failures >= 3 && connection.protocol != 'vless') {
+  store.write('health', { failures, checked_at: time(), healthy: good }, true);
+  if (connection.protocol == 'vless') {
+   let fault = good ? null : network.vlessFault();
+   if (fault == 'wan_unavailable' || (fault && failures >= 3)) {
+    network.portal(fault, false);
+    store.write('connection', { ...connection, state: 'error', reason: fault }, true);
+   } else if (failures >= 3) network.diagnostic();
+   else if (good && store.read('diagnostic', true)) network.closePortal();
+  } else if (failures >= 3) {
    network.portal('connection_failed');
    store.write('connection', { ...connection, state: 'error', reason: 'connection_failed' }, true);
   }
@@ -217,6 +246,7 @@ function command(action, input) {
 		let info = store.read('connection', true) || { state: 'disconnected' };
 		if (info.state == 'connected' && info.protocol == 'vless') {
 			info.vless_probe_failed = (store.read('health', true)?.failures || 0) >= 3;
+			info.diagnostic_address = store.read('diagnostic', true)?.address;
 		}
 		return { ...info, version: VERSION, network: state.network, autostart: state.autostart, protected: !!state.protected, selected: state.selected, node: state.node || 0, signed_in: !!store.read('session'), portal: store.read('portal', true), release_pending: !!store.read('wg-binding')?.pending, notice: store.read('notice', true), sources: map(state.sources, source => ({ id: source.id, name: source.name, kind: source.kind, updated_at: source.updated_at, access: source.access, email: source.email, wireguard: source.wireguard ? {state:source.wireguard.state,traffic_unlimited:source.wireguard.traffic_unlimited,device_limit:source.wireguard.device_limit} : null, usage: source.usage, nodes: map(source.nodes, node => ({ name: node.name, protocol: node.protocol, slot: node.slot, location: node.location, ownership: node.ownership, state: node.state, details: node.configuration ? {address:node.configuration.interface.Address,dns:node.configuration.interface.DNS,endpoint:node.configuration.peers[0].Endpoint} : null })) })) };
 	}

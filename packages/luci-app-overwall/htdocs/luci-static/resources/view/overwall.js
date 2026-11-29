@@ -259,8 +259,28 @@ return view.extend({
 		} else accountContent = [E('div', { 'class': 'ow-account-head' }, E('span', { 'class': 'ow-account-name' }, _('Подключите Overwall'))), E('p', { 'class': 'ow-muted', style: 'margin:10px 0 18px' }, _('Войдите по коду: серверы, трафик и профили WireGuard появятся здесь.')), this.button(_('Войти в аккаунт'), this.pairDialog, false), E('p', { 'class': 'ow-muted ow-small', style: 'margin-top:12px' }, _('Свои подписки работают и без аккаунта.'))];
 		var tabs = [['vless', 'VLESS', this.allNodes('vless').length], ['wireguard', 'WireGuard', this.allNodes('wireguard').length], ['sources', _('Подключения'), sources.length], ['settings', _('Настройки'), null]];
 		var content = [E('header', { 'class': 'ow-top' }, [E('div', { 'class': 'ow-brand' }, [E('span', { 'class': 'ow-mark', 'aria-hidden': 'true' }, '◈'), E('div', {}, [E('strong', { translate: 'no' }, 'overwall'), E('small', {}, _('VPN для вашего роутера'))])]), E('div', { 'class': 'ow-actions' }, [this.button(_('＋ Своё подключение'), this.importDialog, false), account ? this.button(_('Обновить серверы'), function() { return this.act('refresh', { id: account.id }); }, false, { className: 'ow-quiet' }) : ''])]), E('div', { 'class': 'ow-hero-grid' }, [connection, E('section', { 'class': 'ow-panel ow-account', 'aria-label': _('Аккаунт и трафик') }, accountContent)])];
-		if (status.portal) content.push(E('div', { 'class': 'ow-notice', role: 'status' }, [E('p', {}, status.portal.reason === 'connection_failed' ? _('Не удалось проверить VPN. На устройствах показана страница с диагностикой и предложением Overwall.') : _('Доступ выбранного подключения ограничен. Откройте кабинет: после восстановления доступа роутер подключится автоматически.')), E('a', { 'class': 'ow-btn', href: 'https://overwall.online/', target: '_blank', rel: 'noopener noreferrer' }, _('Открыть кабинет'))]));
-		if (status.vless_probe_failed) content.push(E('div', { 'class': 'ow-notice', role: 'status' }, E('p', {}, _('VLESS не ответил на проверку связи. Роутер повторяет подключение, защита сети включена.'))));
+		if (status.portal) {
+			var reason = status.portal.reason;
+			var messages = {
+				traffic_exhausted: _('Закончился доступный трафик VLESS.'),
+				wan_unavailable: _('Роутер потерял маршрут в интернет.'),
+				vless_process_unavailable: _('Служба VLESS остановилась. Overwall повторяет подключение.'),
+				connection_failed: _('VPN не отвечает на проверку связи.')
+			};
+			var action = reason === 'traffic_exhausted' && status.portal.wireguard ?
+				this.button(_('Выбрать WireGuard'), function() { this.setTab('wireguard'); }, true) : null;
+			content.push(E('div', { 'class': 'ow-notice', role: 'status' }, [
+				E('p', {}, messages[reason] || _('Доступ выбранного подключения ограничен.')), action
+			]));
+		}
+		if (status.vless_probe_failed) {
+			var address = status.diagnostic_address;
+			var diagnostic = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(address || '') ?
+				E('a', { 'class': 'ow-btn', href: 'http://' + address + ':2050/' }, _('Открыть диагностику')) : null;
+			content.push(E('div', { 'class': 'ow-notice', role: 'status' }, [
+				E('p', {}, _('Контрольные сайты не ответили. Роутер продолжает направлять трафик через VLESS.')), diagnostic
+			]));
+		}
 		if (status.release_pending) content.push(E('div', { 'class': 'ow-notice', role: 'status' }, E('p', {}, _('VPN отключён, освобождение слота ожидается'))));
 		if (status.notice) content.push(E('div', { 'class': 'ow-notice', role: 'status' }, E('p', {}, _('Не удалось обновить данные аккаунта. Проверьте доступ к сайту. Сохранённая авторизация остаётся на роутере.'))));
 		content.push(E('nav', { 'class': 'ow-tabs', role: 'tablist', 'aria-label': _('Разделы Overwall') }, tabs.map(L.bind(function(tab) { return E('button', { type: 'button', 'class': 'ow-tab', id: 'ow-tab-' + tab[0], role: 'tab', 'aria-controls': 'ow-panel', 'aria-selected': this.tab === tab[0] ? 'true' : 'false', tabindex: this.tab === tab[0] ? '0' : '-1', click: L.bind(function() { this.setTab(tab[0]); }, this), keydown: L.bind(function(event) { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); var index = tabs.findIndex(function(item) { return item[0] === tab[0]; }); index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length; this.setTab(tabs[index][0]); this.root.querySelector('#ow-tab-' + tabs[index][0]).focus(); }, this) }, [tab[1], tab[2] != null ? E('span', { 'class': 'ow-count' }, String(tab[2])) : '']); }, this))));

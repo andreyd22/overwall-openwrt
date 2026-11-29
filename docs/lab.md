@@ -23,6 +23,17 @@ certificate in the guest only; do not disable TLS verification.
 `tests/parser.uc` runs in the OpenWrt guest. `tests/ui.cjs` checks DOM behavior;
 real browser screenshots and responsive checks are separate evidence.
 
+Run the connection-state regression on an OpenWrt image with ucode. From
+the client checkout, run:
+
+```sh
+ucode -L tests/fixtures/connection-state -L packages/overwall-client/files/usr/share tests/connection-state.uc
+```
+
+It covers failed VLESS probes while the tunnel stays selected, confirmed WAN
+and Xray failures, retry after the route returns, and exhausted VLESS quota
+with eligible, occupied, and unavailable WireGuard profiles.
+
 Memory benchmark: start `tests/load-origin.py` in the WAN fixture container,
 then `tests/memory-load.py` from the host. Two clients each run 8 concurrent
 TCP downloads for 60 seconds per protocol. Samples read `/proc/meminfo` and
