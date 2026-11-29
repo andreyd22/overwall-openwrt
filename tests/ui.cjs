@@ -8,7 +8,7 @@ const browser = new JSDOM('<!doctype html><body></body>', { url: 'http://router.
 const { document } = browser.window;
 global.window = browser.window; global.document = document; global.Event = browser.window.Event;
 window.confirm = () => true;
-let state = { state: 'disconnected', network: 'lan', sources: [], signed_in: false, autostart: false };
+let state = { state: 'disconnected', network: 'lan', version: '0.1.5', sources: [], signed_in: false, autostart: false };
 const commands = [], jobs = new Map(), notices = [];
 let pairURL = 'https://overwall.online/client/tv/activate?id=fixture';
 let statusUnavailable = false, pairingApproved = false;
@@ -21,17 +21,18 @@ function E(tag, attrs, content) {
     else if (value != null) element.setAttribute(key, value);
   }
   function append(value) {
-    if (Array.isArray(value)) return value.forEach(append);
     if (value != null) element.append(value?.nodeType ? value : document.createTextNode(String(value)));
   }
-  append(content); return element;
+  // LuCI appends each immediate child and stringifies nested arrays.
+  (Array.isArray(content) ? content : [content]).forEach(append);
+  return element;
 }
 const polls = new Map();
 const poll = { add(fn, interval) { polls.set(fn, interval); }, remove(fn) { polls.delete(fn); } };
 const ui = {
   createHandlerFn: (context, fn) => event => fn.call(context, event),
   addNotification: (_, message) => notices.push(message.textContent),
-  showModal: (title, nodes) => { let modal = document.getElementById('test-modal'); if (modal) modal.remove(); modal = E('div', { id: 'test-modal' }, [E('h2', {}, title), nodes]); document.body.append(modal); },
+  showModal: (title, nodes) => { let modal = document.getElementById('test-modal'); if (modal) modal.remove(); modal = E('div', { id: 'test-modal' }, [E('h2', {}, title), ...nodes]); document.body.append(modal); },
   hideModal: () => document.getElementById('test-modal')?.remove()
 };
 const rpc = { declare: spec => async (...args) => {
@@ -69,7 +70,7 @@ async function diagnosticPage(data) {
 }
 (async () => {
   document.body.append(screen.render([
-    state, [{ getName: () => 'lan' }, { getName: () => 'wan' }],
+    state, [{ getName: () => 'lan', getIPAddr: () => '192.168.1.1' }, { getName: () => 'wan' }],
     [{ getName: () => 'wan', getIPAddr: () => '100.64.1.2' }],
     [{ getName: () => 'wan6', getIP6Addr: () => '2001:db8::2' }]
   ]));
@@ -114,6 +115,8 @@ async function diagnosticPage(data) {
   screen.setTab('settings');
   assert.match(screen.root.textContent, /100\.64\.1\.2 · wan · CGNAT/);
   assert.match(screen.root.textContent, /2001:db8::2 · wan6/);
+  assert.match(screen.root.textContent, /LAN IPv4 192\.168\.1\.1/);
+  assert.doesNotMatch(screen.root.textContent, /\[object HTMLParagraphElement\]/);
   assert.equal(screen.root.querySelector('input[type=checkbox]').checked, false, 'false autostart must stay unchecked');
   screen.root.querySelector('input[type=checkbox]').click();
   await click('Сохранить настройки');
@@ -135,6 +138,17 @@ async function diagnosticPage(data) {
   await click('Установить обновление');
   assert.deepEqual(commands.at(-1), { action: 'upgrade', data: {} });
   assert.equal(notices.at(-1), 'Simulated package manager failure');
+  state.version = '0.1.6';
+  await screen.update();
+  assert.doesNotMatch(screen.root.textContent, /Доступна версия 0\.1\.6/);
+  assert.equal([...screen.root.querySelectorAll('button')].some(b => b.textContent === 'Установить обновление'), false);
+  offeredRelease = { installed: '0.1.6', latest: '0.1.6', available: false, repair: false };
+  await releasePoll();
+  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.6/);
+  offeredRelease = { installed: '0.1.6', client_installed: '0.1.5', luci_installed: '0.1.5', latest: '0.1.6', available: true, repair: true };
+  await releasePoll();
+  assert.match(screen.root.textContent, /Файлы обновлены\. Завершите установку пакетов/);
+  assert.ok([...screen.root.querySelectorAll('button')].some(b => b.textContent === 'Завершить обновление'));
   const exhausted = await diagnosticPage({ reason:'traffic_exhausted', wireguard:true, address:'192.168.1.1' });
   const page = exhausted.window.document;
   assert.match(page.querySelector('#reason').textContent, /Закончился доступный трафик VLESS/);

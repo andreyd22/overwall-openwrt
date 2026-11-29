@@ -14,21 +14,26 @@ function isNewer(version, installed) {
 	}
 	return false;
 }
-function luciVersion() {
+function packageVersion(name) {
 	try {
-		let args = ['/bin/opkg', 'status', 'luci-app-overwall'];
-		if (fs.stat('/usr/bin/apk')) args = ['/usr/bin/apk', 'query', '--from', 'installed', '--fields', 'version', 'luci-app-overwall'];
+		let args = ['/bin/opkg', 'status', name];
+		if (fs.stat('/usr/bin/apk')) args = ['/usr/bin/apk', 'query', '--from', 'installed', '--fields', 'version', name];
 		return match(store.run(args), /Version: ([0-9]+\.[0-9]+\.[0-9]+)-r?[0-9]+/)?.[1];
 	} catch (_) { return null; }
+}
+function installedRelease() {
+	return { runtime: VERSION, client: packageVersion('overwall-client'), luci: packageVersion('luci-app-overwall') };
 }
 function releaseInfo() {
 	http.background();
 	let latest = http.latestRelease()?.version;
 	if (type(latest) != 'string' || !match(latest, /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/)) die('Invalid release version');
-	let luci = luciVersion();
-	// An interrupted upgrade can leave the interface on an older version.
-	return { installed: VERSION, latest, available: !isNewer(VERSION, latest) &&
-		(isNewer(latest, VERSION) || (luci && isNewer(latest, luci)) || false) };
+	let packages = installedRelease();
+	let update = isNewer(latest, VERSION);
+	// Package files can be replaced before an interrupted transaction commits.
+	let older = version => !!version && isNewer(latest, version);
+	let repair = latest == VERSION && (older(packages.client) || older(packages.luci));
+	return { installed: VERSION, client_installed: packages.client, luci_installed: packages.luci, latest, available: update || repair, repair };
 }
 
 function current(state) {
@@ -241,6 +246,7 @@ function tick() {
 }
 function command(action, input) {
 	if (action == 'release_info') return releaseInfo();
+	if (action == 'installed_release') return installedRelease();
 	let state = store.state(); input = input || {};
 	if (action == 'status') {
 		let info = store.read('connection', true) || { state: 'disconnected' };

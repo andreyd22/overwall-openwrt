@@ -45,8 +45,12 @@ exit 0
 '''
 LUCI_POST = '''#!/bin/sh
 [ -n "${IPKG_INSTROOT:-}" ] && exit 0
-/etc/init.d/rpcd restart
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+mkdir -p /var/lock
+# The in-app job reloads rpcd after the package transaction commits.
+if flock -n /var/lock/overwall-update.lock true; then
+ /etc/init.d/rpcd reload
+fi
 exit 0
 '''
 

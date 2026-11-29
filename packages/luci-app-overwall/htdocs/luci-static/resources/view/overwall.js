@@ -111,14 +111,18 @@ return view.extend({
 	update: function(force) {
 		return getStatus().then(L.bind(function(status) {
 			var changed = JSON.stringify(status) !== JSON.stringify(this.status);
+			var versionChanged = status.version && status.version !== this.status.version;
 			this.status = status;
+			if (versionChanged) this.release = undefined;
 			if ((changed || force === true) && !this.settingsDirty && (!this.searchFocused || force === true)) this.draw();
+			if (versionChanged) return Promise.resolve(this.releaseCheck).then(L.bind(this.checkRelease, this));
 		}, this));
 	},
 	checkRelease: function() {
 		if (this.releaseCheck) return this.releaseCheck;
 		this.releaseCheck = getRelease().then(L.bind(function(release) {
-			this.release = release && release.installed ? release : null;
+			this.release = release && release.installed ?
+				(!this.status.version || release.installed === this.status.version ? release : undefined) : null;
 		}, this), L.bind(function() {
 			this.release = null;
 		}, this)).finally(L.bind(function() {
@@ -129,10 +133,14 @@ return view.extend({
 	},
 	installRelease: function() {
 		if (!this.release || !this.release.available || !window.confirm(_('Установить обновление Overwall? VPN может кратковременно прерваться.'))) return;
-		return this.act('upgrade').then(function() { window.location.reload(); });
+		return this.act('upgrade').then(L.bind(function() {
+			this.release = undefined;
+			window.location.reload();
+		}, this));
 	},
 	releasePanel: function() {
 		var status = this.busyAction === 'upgrade' ? _('Устанавливаем обновление…') :
+			this.release && this.release.repair ? _('Файлы обновлены. Завершите установку пакетов в OpenWrt.') :
 			this.release && this.release.available ? _('Доступна версия ') + this.release.latest :
 			this.release ? _('Установлена актуальная версия ') + this.release.installed :
 			this.release === undefined ? _('Проверяем версию…') : _('Не удалось проверить версию.');
@@ -140,7 +148,7 @@ return view.extend({
 			E('p', { role: 'status' }, status),
 			E('div', { 'class': 'ow-actions' }, [
 				this.button(_('Проверить обновления'), this.checkRelease, false),
-				this.release && this.release.available ? this.button(_('Установить обновление'), this.installRelease, true) : null
+				this.release && this.release.available ? this.button(this.release.repair ? _('Завершить обновление') : _('Установить обновление'), this.installRelease, true) : null
 			])]);
 	},
 	setTab: function(tab) {
@@ -216,6 +224,9 @@ return view.extend({
 		return E('div', {}, [E('div', { 'class': 'ow-section-heading' }, [E('div', {}, [E('h3', {}, _('Ваши подключения')), E('p', {}, _('Управляйте аккаунтом Overwall и собственными источниками.'))]), this.button(_('Добавить подключение'), this.importDialog, true)]), E('div', { 'class': 'ow-source-list' }, sources)]);
 	},
 	wanPanel: function() {
+		var lan = this.networks.find(function(net) { return net.getName() === 'lan'; }) ||
+			this.networks.find(L.bind(function(net) { return net.getName() === this.status.network; }, this));
+		var lanAddr = lan ? lan.getIPAddr() : null;
 		var addresses = [];
 		this.wan4.forEach(function(net) {
 			var addr = net.getIPAddr();
@@ -224,16 +235,19 @@ return view.extend({
 			var shared = a === 100 && b >= 64 && b <= 127;
 			var local = a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 ||
 				a === 169 && b === 254 || a === 127;
-			addresses.push(E('p', {}, ['IPv4 ', E('code', {}, addr), ' · ' + net.getName(),
+			addresses.push(E('p', {}, ['WAN IPv4 ', E('code', {}, addr), ' · ' + net.getName(),
 				shared ? ' · CGNAT' : local ? ' · ' + _('Частный адрес') : '']));
 		});
 		this.wan6.forEach(function(net) {
 			var addr = net.getIP6Addr();
-			if (addr && net.getName() !== 'ow_wg') addresses.push(E('p', {}, ['IPv6 ', E('code', {}, addr), ' · ' + net.getName()]));
+			if (addr && net.getName() !== 'ow_wg') addresses.push(E('p', {}, ['WAN IPv6 ', E('code', {}, addr), ' · ' + net.getName()]));
 		});
 		if (!addresses.length) addresses.push(E('p', {}, _('WAN-адрес пока не получен.')));
-		return E('div', { 'class': 'ow-panel' }, [E('h4', {}, _('WAN-адрес роутера')), addresses,
-			E('p', { 'class': 'ow-muted ow-small' }, _('Для доступа через интернет требуется отдельно настроенное защищённое подключение.'))]);
+		return E('div', { 'class': 'ow-panel' }, [
+			E('h4', {}, _('Адреса роутера')),
+			lanAddr ? E('p', {}, ['LAN IPv4 ', E('code', {}, lanAddr), ' · ' + _('Адрес для входа из локальной сети')]) : null
+		].concat(addresses, E('p', { 'class': 'ow-muted ow-small' },
+			_('Для доступа через интернет требуется отдельно настроенное защищённое подключение.'))));
 	},
 	settingsPanel: function() {
 		var status = this.status, draft = this.settingsDraft || { network: status.network, autostart: status.autostart };
