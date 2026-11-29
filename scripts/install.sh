@@ -3,8 +3,13 @@
 set -eu
 export LC_ALL=C
 check_only=0
+release=0.1.3
+updating=0
 case "${1:-}" in
  --check) check_only=1 ;;
+ --release)
+  [ "$#" = 2 ] && printf '%s\n' "$2" | grep -Eq '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' || exit 1
+  release=$2; updating=1 ;;
  '') ;;
  *) echo 'Использование: sh install.sh [--check] (проверка без установки пакетов)' >&2; exit 1 ;;
 esac
@@ -94,7 +99,25 @@ ram=$(awk '/MemTotal:/{print $2}' /proc/meminfo)
 if [ -d /overlay/upper ]; then disk=/overlay; else disk=/; fi
 command -v "$manager" >/dev/null || fail "Не найден пакетный менеджер $manager. Нужна штатная поддерживаемая OpenWrt."
 work=$(mktemp -d /tmp/overwall-install.XXXXXX) || fail 'Не удалось создать временную папку в /tmp.'
-trap 'rm -rf "$work"' EXIT
+feed=
+cleanup() {
+ result=$?
+ if [ "$result" -ne 0 ] && [ "$updating" = 1 ] && [ -n "$feed" ]; then
+  if [ -f "$work/old-feed" ]; then
+   cp "$work/old-feed" "$feed"
+  else
+   rm -f "$feed"
+  fi
+ fi
+ rm -rf "$work"
+}
+save_feed() {
+ if [ "$updating" = 1 ]; then
+  [ ! -f "$1" ] || cp "$1" "$work/old-feed"
+  feed=$1
+ fi
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 printf 'Overwall VPN: OpenWrt %s, %s, RAM %s МиБ.\n' "$DISTRIB_RELEASE" "$(uname -m)" "$(mib "$ram")"
 if [ -x /usr/bin/xray ]; then
@@ -104,9 +127,9 @@ if [ -x /etc/init.d/v2raya ]; then
  echo 'Найден v2rayA. Перед включением VPN в Overwall отключите прозрачное проксирование в v2rayA, чтобы правила маршрутизации не конфликтовали.'
 fi
 [ "$(free_kib "$disk")" -ge 2048 ] || fail 'Свободно менее 2 МиБ постоянного места. Освободите место перед добавлением репозитория. Пакеты ещё не устанавливались.'
-base=https://overwall.online/downloads/openwrt/0.1.3
-apk_luci='luci-app-overwall>=0.1.3-r1'
-apk_client='overwall-client>=0.1.3-r1'
+base=https://overwall.online/downloads/openwrt/$release
+apk_luci="luci-app-overwall>=$release-r1"
+apk_client="overwall-client>=$release-r1"
 repo_error='Не удалось обновить репозитории. Проверьте интернет, DNS и дату на роутере (для HTTPS). Ошибки выше указывают проблемный репозиторий; отключите устаревшие сторонние feeds и повторите установку.'
 if [ "$manager" = apk ]; then
  mkdir -p /etc/apk/keys /etc/apk/repositories.d
@@ -116,6 +139,7 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4fHc9xzYGy5y7uJi/WD0IpErquBX
 HLCRNQV8D27lhDECVlUsnTQEz+mBja9UmqSX/q0yo6FrUvnyQ1jIleAvzQ==
 -----END PUBLIC KEY-----
 APKKEY
+ save_feed /etc/apk/repositories.d/overwall.list
  printf '%s\n' "$base/25.12/packages.adb" > /etc/apk/repositories.d/overwall.list
  if ! apk update; then
   if [ "$DISTRIB_RELEASE" = SNAPSHOT ]; then
@@ -131,6 +155,7 @@ untrusted comment: Overwall OpenWrt feed
 RWQo8lK9VkgJMixF+0XjvfNwIz3mYF6DOG5dK9sywBjWQazal8wqTPFv
 USIGNKEY
  opkg-key add "$key"
+ save_feed /etc/opkg/overwall.conf
  printf '%s\n' "src/gz overwall $base/24.10" > /etc/opkg/customfeeds.conf.overwall
  mv /etc/opkg/customfeeds.conf.overwall /etc/opkg/overwall.conf
  opkg update || fail "$repo_error"

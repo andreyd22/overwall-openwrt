@@ -9,7 +9,9 @@ let count = 0;
 function scenario(name, options = {}) {
  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'overwall-installer-flow-'));
  try {
-  for (const dir of ['etc/opkg', 'etc/init.d', 'overlay/upper', 'var/opkg-lists', 'usr/bin']) fs.mkdirSync(path.join(tmp, dir), { recursive: true });
+  for (const dir of ['etc/opkg', 'etc/apk/repositories.d', 'etc/init.d', 'overlay/upper', 'var/opkg-lists', 'usr/bin']) fs.mkdirSync(path.join(tmp, dir), { recursive: true });
+  const apkFeed = path.join(tmp,'etc/apk/repositories.d/overwall.list');
+  if (options.update) fs.writeFileSync(apkFeed,'previous-feed\n');
   const release = options.snapshot ? 'SNAPSHOT' : options.apk ? '25.12.6' : '24.10.8';
   fs.writeFileSync(path.join(tmp, 'etc/openwrt_release'),
    `DISTRIB_RELEASE=${release}\nDISTRIB_ID=OpenWrt\nDISTRIB_TARGET=${options.target ?? 'mediatek/filogic'}\nDISTRIB_ARCH=aarch64_cortex-a53\nDISTRIB_REVISION=r38618-9f5cd5e03c\n`);
@@ -41,11 +43,11 @@ apk() {
  'add --simulate') cat '${tmp}/plan'; return ${options.planError ? 1 : 0};;
  'query --format') printf 'Name: luci-app-overwall\\nVersion: 0.1.2-r1\\nInstalled-Size: 32768\\nFile-Size: 15000\\n'; return 0;;
  'add --no-cache') echo installed > '${tmp}/installed'; return 0;;
- 'add luci-app-overwall>=0.1.3-r1') echo installed > '${tmp}/installed'; return 0;;
+ 'add luci-app-overwall>=${options.update ?? '0.1.3'}-r1') echo installed > '${tmp}/installed'; return 0;;
  *) echo 'Unexpected apk call' >&2; return 98;;
  esac
 }
-set -- ${options.check ? '--check' : ''}
+set -- ${options.update ? '--release '+options.update : options.check ? '--check' : ''}
 . '${tmp}/install.sh'
 `;
   // APK update has no $2; the mock must tolerate that under set -u.
@@ -54,6 +56,8 @@ set -- ${options.check ? '--check' : ''}
   const out=result.stdout+result.stderr;
   assert.equal(result.status,options.fail ? 1 : 0, name+'\n'+out);
   assert.equal(fs.existsSync(path.join(tmp,'installed')),options.calledInstall ?? (!options.fail && !options.check),name+' install mutation');
+  if (options.update) assert.equal(fs.readFileSync(apkFeed,'utf8'), options.fail ? 'previous-feed\n' :
+   `https://overwall.online/downloads/openwrt/${options.update}/25.12/packages.adb\n`, name+' feed');
   for(const text of options.contains ?? []) assert.ok(out.includes(text),name+' missing '+text+'\n'+out);
   console.log('PASS '+name); count++;
  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
@@ -75,4 +79,7 @@ scenario('Filogic Snapshot check only', {apk:true,snapshot:true,check:true});
 scenario('other Snapshot target', {apk:true,snapshot:true,target:'armsr/armv8',fail:true,contains:['для OpenWrt mediatek/filogic']});
 scenario('Snapshot feed unavailable', {apk:true,snapshot:true,repoError:true,fail:true,contains:['каталог kmods']});
 scenario('Snapshot kernel mismatch', {apk:true,snapshot:true,planError:true,plan:'ERROR: unable to select packages: kernel',fail:true,contains:['kernel/kmod']});
+scenario('Snapshot update selects the advertised signed feed', {apk:true,snapshot:true,update:'0.1.4'});
+scenario('Snapshot update restores the old feed on failure', {apk:true,snapshot:true,update:'0.1.4',repoError:true,fail:true});
+scenario('Invalid update version leaves the feed alone', {apk:true,snapshot:true,update:'../0.1.4',fail:true});
 console.log(`${count} installer flow scenarios passed`);

@@ -1,7 +1,7 @@
 {
   "luci-app-overwall": {
     "description": "Manage Overwall VPN and local subscription secrets",
-    "read": { "ubus": { "luci.overwall": ["status"] } },
+    "read": { "ubus": { "luci.overwall": ["status", "release"] } },
     "write": { "ubus": { "luci.overwall": ["command", "job"] } }
   }
 }

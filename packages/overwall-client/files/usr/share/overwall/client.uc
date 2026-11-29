@@ -1,8 +1,35 @@
 'use strict';
+import * as fs from 'fs';
 import * as store from 'overwall.store';
 import * as parse from 'overwall.parse';
 import * as http from 'overwall.http';
 import * as network from 'overwall.network';
+
+const VERSION = '0.1.3';
+function isNewer(version, installed) {
+	let offered = split(version, '.'), current = split(installed, '.');
+	for (let i = 0; i < 3; i++) {
+		let change = int(offered[i]) - int(current[i]);
+		if (change != 0) return change > 0;
+	}
+	return false;
+}
+function luciVersion() {
+	try {
+		let args = ['/bin/opkg', 'status', 'luci-app-overwall'];
+		if (fs.stat('/usr/bin/apk')) args = ['/usr/bin/apk', 'query', '--from', 'installed', '--fields', 'version', 'luci-app-overwall'];
+		return match(store.run(args), /Version: ([0-9]+\.[0-9]+\.[0-9]+)-r?[0-9]+/)?.[1];
+	} catch (_) { return null; }
+}
+function releaseInfo() {
+	http.background();
+	let latest = http.latestRelease()?.version;
+	if (type(latest) != 'string' || !match(latest, /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/)) die('Invalid release version');
+	let luci = luciVersion();
+	// An interrupted upgrade can leave the interface on an older version.
+	return { installed: VERSION, latest, available: !isNewer(VERSION, latest) &&
+		(isNewer(latest, VERSION) || (luci && isNewer(latest, luci)) || false) };
+}
 
 function current(state) {
 	for (let source in state.sources) if (source.id == state.selected) return source;
@@ -176,10 +203,11 @@ function tick() {
 
 }
 function command(action, input) {
+	if (action == 'release_info') return releaseInfo();
 	let state = store.state(); input = input || {};
 	if (action == 'status') {
 		let info = store.read('connection', true) || { state: 'disconnected' };
-		return { ...info, version: '0.1.3', network: state.network, autostart: state.autostart, protected: !!state.protected, selected: state.selected, node: state.node || 0, signed_in: !!store.read('session'), portal: store.read('portal', true), release_pending: !!store.read('wg-binding')?.pending, notice: store.read('notice', true), sources: map(state.sources, source => ({ id: source.id, name: source.name, kind: source.kind, updated_at: source.updated_at, access: source.access, email: source.email, wireguard: source.wireguard ? {state:source.wireguard.state,traffic_unlimited:source.wireguard.traffic_unlimited,device_limit:source.wireguard.device_limit} : null, usage: source.usage, nodes: map(source.nodes, node => ({ name: node.name, protocol: node.protocol, slot: node.slot, location: node.location, ownership: node.ownership, state: node.state, details: node.configuration ? {address:node.configuration.interface.Address,dns:node.configuration.interface.DNS,endpoint:node.configuration.peers[0].Endpoint} : null })) })) };
+		return { ...info, version: VERSION, network: state.network, autostart: state.autostart, protected: !!state.protected, selected: state.selected, node: state.node || 0, signed_in: !!store.read('session'), portal: store.read('portal', true), release_pending: !!store.read('wg-binding')?.pending, notice: store.read('notice', true), sources: map(state.sources, source => ({ id: source.id, name: source.name, kind: source.kind, updated_at: source.updated_at, access: source.access, email: source.email, wireguard: source.wireguard ? {state:source.wireguard.state,traffic_unlimited:source.wireguard.traffic_unlimited,device_limit:source.wireguard.device_limit} : null, usage: source.usage, nodes: map(source.nodes, node => ({ name: node.name, protocol: node.protocol, slot: node.slot, location: node.location, ownership: node.ownership, state: node.state, details: node.configuration ? {address:node.configuration.interface.Address,dns:node.configuration.interface.DNS,endpoint:node.configuration.peers[0].Endpoint} : null })) })) };
 	}
 	if (action == 'add') {
 		if (length(state.sources) >= 32) die('Maximum 32 subscriptions');
