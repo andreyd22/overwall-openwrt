@@ -8,11 +8,11 @@ const browser = new JSDOM('<!doctype html><body></body>', { url: 'http://router.
 const { document } = browser.window;
 global.window = browser.window; global.document = document; global.Event = browser.window.Event;
 window.confirm = () => true;
-let state = { state: 'disconnected', network: 'lan', version: '0.1.5', sources: [], signed_in: false, autostart: false };
+let state = { state: 'disconnected', network: 'lan', version: '0.1.6', sources: [], signed_in: false, autostart: false };
 const commands = [], jobs = new Map(), notices = [];
 let pairURL = 'https://overwall.online/client/tv/activate?id=fixture';
 let statusUnavailable = false, pairingApproved = false;
-let releaseChecks = 0, offeredRelease = { installed: '0.1.5', latest: '0.1.5', available: false };
+let releaseChecks = 0, offeredRelease = { installed: '0.1.6', latest: '0.1.6', available: false };
 function E(tag, attrs, content) {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -132,11 +132,11 @@ async function diagnosticPage(data) {
   const occupied = screen.serverCard({ source: { id: 'managed', kind: 'overwall' }, index: 0, node: { protocol: 'wireguard', state: 'available', slot: '3', name: 'Occupied', ownership: { state: 'busy', name: 'Another device' } } });
   assert.ok(occupied.classList.contains('is-unavailable'), 'occupied slot must be dimmed');
   assert.ok(occupied.querySelector('button').disabled, 'occupied slot must not connect');
-  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.5/);
-  offeredRelease = { installed: '0.1.5', latest: '0.1.6', available: true };
+  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.6/);
+  offeredRelease = { installed: '0.1.6', latest: '0.1.7', available: true };
   const releasePoll = [...polls].find(([, interval]) => interval === 300)[0];
   await releasePoll();
-  assert.match(screen.root.textContent, /Доступна версия 0\.1\.6/);
+  assert.match(screen.root.textContent, /Доступна версия 0\.1\.7/);
   const beforeUpgrade = commands.length;
   window.confirm = () => false;
   await click('Установить обновление');
@@ -145,14 +145,14 @@ async function diagnosticPage(data) {
   await click('Установить обновление');
   assert.deepEqual(commands.at(-1), { action: 'upgrade', data: {} });
   assert.equal(notices.at(-1), 'Simulated package manager failure');
-  state.version = '0.1.6';
+  state.version = '0.1.7';
   await screen.update();
-  assert.doesNotMatch(screen.root.textContent, /Доступна версия 0\.1\.6/);
+  assert.doesNotMatch(screen.root.textContent, /Доступна версия 0\.1\.7/);
   assert.equal([...screen.root.querySelectorAll('button')].some(b => b.textContent === 'Установить обновление'), false);
-  offeredRelease = { installed: '0.1.6', latest: '0.1.6', available: false, repair: false };
+  offeredRelease = { installed: '0.1.7', latest: '0.1.7', available: false, repair: false };
   await releasePoll();
-  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.6/);
-  offeredRelease = { installed: '0.1.6', client_installed: '0.1.5', luci_installed: '0.1.5', latest: '0.1.6', available: true, repair: true };
+  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.7/);
+  offeredRelease = { installed: '0.1.7', client_installed: '0.1.6', luci_installed: '0.1.6', latest: '0.1.7', available: true, repair: true };
   await releasePoll();
   assert.match(screen.root.textContent, /Файлы обновлены\. Завершите установку пакетов/);
   assert.ok([...screen.root.querySelectorAll('button')].some(b => b.textContent === 'Завершить обновление'));

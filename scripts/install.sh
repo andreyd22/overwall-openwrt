@@ -1,9 +1,9 @@
 #!/bin/sh
-# Overwall VPN installer 0.1.5. HTTPS + signed package repositories.
+# Overwall VPN installer 0.1.6. HTTPS + signed package repositories.
 set -eu
 export LC_ALL=C
 check_only=0
-release=0.1.5
+release=0.1.6
 updating=0
 case "${1:-}" in
  --check) check_only=1 ;;
