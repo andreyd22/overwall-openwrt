@@ -1,20 +1,34 @@
 'use strict';
+import * as fs from 'fs';
 import * as store from 'overwall.store';
 import * as parse from 'overwall.parse';
 import * as http from 'overwall.http';
 import * as network from 'overwall.network';
 
 const VERSION = '0.1.3';
+function isNewer(version, installed) {
+	let offered = split(version, '.'), current = split(installed, '.');
+	for (let i = 0; i < 3; i++) {
+		let change = int(offered[i]) - int(current[i]);
+		if (change != 0) return change > 0;
+	}
+	return false;
+}
+function luciVersion() {
+	try {
+		let args = ['/bin/opkg', 'status', 'luci-app-overwall'];
+		if (fs.stat('/usr/bin/apk')) args = ['/usr/bin/apk', 'query', '--from', 'installed', '--fields', 'version', 'luci-app-overwall'];
+		return match(store.run(args), /Version: ([0-9]+\.[0-9]+\.[0-9]+)-r?[0-9]+/)?.[1];
+	} catch (_) { return null; }
+}
 function releaseInfo() {
 	http.background();
 	let latest = http.latestRelease()?.version;
 	if (type(latest) != 'string' || !match(latest, /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/)) die('Invalid release version');
-	let offered = split(latest, '.'), installed = split(VERSION, '.'), available = false;
-	for (let i = 0; i < 3; i++) {
-		let change = int(offered[i]) - int(installed[i]);
-		if (change != 0) { available = change > 0; break; }
-	}
-	return { installed: VERSION, latest, available };
+	let luci = luciVersion();
+	// An interrupted upgrade can leave the interface on an older version.
+	return { installed: VERSION, latest, available: !isNewer(VERSION, latest) &&
+		(isNewer(latest, VERSION) || (luci && isNewer(latest, luci)) || false) };
 }
 
 function current(state) {

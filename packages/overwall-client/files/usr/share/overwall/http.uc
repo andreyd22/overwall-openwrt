@@ -68,7 +68,7 @@ function external(url) {
 	return response;
 }
 function latestRelease() {
-	let response = request(ORIGIN + '/downloads/openwrt/installers/latest.json', 'GET');
+	let response = request(ORIGIN + '/downloads/openwrt/installers/latest.json?interval=' + int(time() / 300), 'GET');
 	if (response.status != 200 || length(response.data) > 1024) die('Release information unavailable');
 	return json(response.data);
 }
