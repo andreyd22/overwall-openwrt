@@ -28,8 +28,6 @@ Size: 9841593
 INFO
 assert "$(opkg_sizes xray-core 25.1.30-r1 < "$work/info")" '26980 9611'
 if opkg_sizes xray-core absent < "$work/info"; then echo 'FAIL missing version'; exit 1; fi
-assert "$(printf 'xray-core installed size:\n26.3 MiB\n' | apk_size)" '27956'
-if printf 'unknown\n' | apk_size; then echo 'FAIL unknown size'; exit 1; fi
 cat > "$work/apk-info" <<'INFO'
 Name: xray-core
 Version: 26.11.9-r2

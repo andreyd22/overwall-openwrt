@@ -39,10 +39,9 @@ apk() {
  case "$1 $2" in
  'update ') return ${options.repoError ? 1 : 0};;
  'add --simulate') cat '${tmp}/plan'; return ${options.planError ? 1 : 0};;
- 'info --size') printf 'luci-app-overwall installed size:\\n32 KiB\\n'; return 0;;
  'query --format') printf 'Name: luci-app-overwall\\nVersion: 0.1.2-r1\\nInstalled-Size: 32768\\nFile-Size: 15000\\n'; return 0;;
  'add --no-cache') echo installed > '${tmp}/installed'; return 0;;
- 'add luci-app-overwall') echo installed > '${tmp}/installed'; return 0;;
+ 'add luci-app-overwall>=0.1.3-r1') echo installed > '${tmp}/installed'; return 0;;
  *) echo 'Unexpected apk call' >&2; return 98;;
  esac
 }

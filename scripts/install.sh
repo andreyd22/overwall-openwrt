@@ -1,5 +1,5 @@
 #!/bin/sh
-# Overwall VPN installer 0.1.2. HTTPS + signed package repositories.
+# Overwall VPN installer 0.1.3. HTTPS + signed package repositories.
 set -eu
 export LC_ALL=C
 check_only=0
@@ -43,17 +43,6 @@ opkg_sizes() {
    print int((s+1023)/1024), int((d+1023)/1024); found=1; exit
   }}
   END {if(!found) exit 1}' "$@"
-}
-apk_size() {
- # Round up by a whole display unit because apk info rounds human sizes.
- awk 'NF==2 && $1 ~ /^[0-9]+([.][0-9]+)?$/ {
-  n=$1+1; u=$2; factor=0;
-  if(u=="B" || u=="bytes") factor=1/1024;
-  if(u=="KiB" || u=="Ki") factor=1;
-  if(u=="MiB" || u=="Mi") factor=1024;
-  if(u=="GiB" || u=="Gi") factor=1048576;
-  if(factor) {print int(n*factor+1); found=1; exit}
- } END {if(!found) exit 1}'
 }
 apk_sizes() {
  awk -v wanted="$1" -v version="$2" '
@@ -115,7 +104,9 @@ if [ -x /etc/init.d/v2raya ]; then
  echo 'Найден v2rayA. Перед включением VPN в Overwall отключите прозрачное проксирование в v2rayA, чтобы правила маршрутизации не конфликтовали.'
 fi
 [ "$(free_kib "$disk")" -ge 2048 ] || fail 'Свободно менее 2 МиБ постоянного места. Освободите место перед добавлением репозитория. Пакеты ещё не устанавливались.'
-base=https://overwall.online/downloads/openwrt/0.1.2
+base=https://overwall.online/downloads/openwrt/0.1.3
+apk_luci='luci-app-overwall>=0.1.3-r1'
+apk_client='overwall-client>=0.1.3-r1'
 repo_error='Не удалось обновить репозитории. Проверьте интернет, DNS и дату на роутере (для HTTPS). Ошибки выше указывают проблемный репозиторий; отключите устаревшие сторонние feeds и повторите установку.'
 if [ "$manager" = apk ]; then
  mkdir -p /etc/apk/keys /etc/apk/repositories.d
@@ -152,9 +143,9 @@ if [ "$manager" = opkg ]; then
 fi
 echo 'Проверяю зависимости без установки пакетов. opkg может скачать архивы в /tmp для проверки…'
 if [ "$manager" = opkg ]; then
- opkg --noaction --tmp-dir "$work" install luci-app-overwall > "$work/plan" 2>&1 && plan_ok=1 || plan_ok=0
+ opkg --noaction --tmp-dir "$work" install luci-app-overwall overwall-client > "$work/plan" 2>&1 && plan_ok=1 || plan_ok=0
 else
- apk add --simulate --no-progress luci-app-overwall > "$work/plan" 2>&1 && plan_ok=1 || plan_ok=0
+ apk add --simulate --no-progress "$apk_luci" "$apk_client" > "$work/plan" 2>&1 && plan_ok=1 || plan_ok=0
 fi
 cat "$work/plan"
 [ "$plan_ok" = 1 ] || fail 'Не удалось подобрать зависимости. Проверьте также свободное место в /tmp и интернет. Если выше указаны kernel/kmod или incompatible architecture, нужны пакеты строго для вашей версии прошивки. Не используйте --force-depends или --force-space. Пакеты ещё не устанавливались.'
@@ -177,16 +168,13 @@ while read -r name version; do
     *) fail "Репозиторий не сообщил установленный размер $name ($version). Без достоверного расчёта установка остановлена. Обновите feeds и повторите." ;;
    esac
   fi
- elif [ "$DISTRIB_RELEASE" = SNAPSHOT ]; then
+ else
   apk query --format default --from repositories --all-matches --fields name,version,installed-size,file-size "$name" > "$work/info" ||
    fail "Не удалось прочитать метаданные пакета $name."
   sizes=$(apk_sizes "$name" "$version" < "$work/info") ||
    fail "Не удалось определить размеры пакета $name ($version) в репозитории. Пакеты ещё не устанавливались."
   set -- $sizes; size=$1; compressed=$2
- else
-  apk info --size "$name=$version" > "$work/info" || fail "Не удалось прочитать размер пакета $name."
-  size=$(apk_size < "$work/info") || fail "Не удалось определить установленный размер $name. Установка остановлена; пакеты ещё не устанавливались."
-  compressed=$size
+
  fi
  install_kib=$((install_kib + size))
  download_kib=$((download_kib + compressed))
@@ -205,11 +193,11 @@ if [ "$check_only" = 1 ]; then
 fi
 echo 'Места достаточно. Устанавливаю Overwall VPN…'
 if [ "$manager" = opkg ]; then
- opkg --tmp-dir "$work" install luci-app-overwall && installed=1 || installed=0
+ opkg --tmp-dir "$work" install luci-app-overwall overwall-client && installed=1 || installed=0
 elif [ "$DISTRIB_RELEASE" = SNAPSHOT ]; then
- apk add luci-app-overwall && installed=1 || installed=0
+ apk add "$apk_luci" "$apk_client" && installed=1 || installed=0
 else
- apk add --no-cache luci-app-overwall && installed=1 || installed=0
+ apk add --no-cache "$apk_luci" "$apk_client" && installed=1 || installed=0
 fi
 [ "$installed" = 1 ] || fail 'Установка не завершена. Смотрите ошибку выше: проверьте интернет и свободное место; для ошибок kernel/kmod используйте feeds своей прошивки. После устранения причины повторите установщик. Часть зависимостей могла установиться; повторный запуск учтёт их.'
 printf '\nOverwall VPN установлен. Откройте LuCI → Сервисы → Overwall VPN.\nЕсли меню не появилось, обновите страницу LuCI с очисткой кеша.\nПеред подключением отключите другие службы прозрачного VPN/прокси (например, v2rayA).\nВыберите сервер и подключитесь. Рекомендуется перезагрузить роутер после первой установки.\n'

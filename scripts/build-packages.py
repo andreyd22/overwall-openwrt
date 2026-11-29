@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package the architecture-independent client using official SDK apk-tools.
 
-The SDK must be unpacked at ./sdk and the amd64 Docker builder must be running.
+The official x86_64 OpenWrt SDK host tools must be available at ./sdk.
 No downloaded binary or user configuration is embedded in these packages.
 """
 import gzip
@@ -15,7 +15,7 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.1.2'
+VERSION = '0.1.3'
 DIST = ROOT / 'dist'
 DIST.mkdir(exist_ok=True)
 CLIENT_DEPS = 'ucode ucode-mod-fs ucode-mod-uci ucode-mod-ubus curl ca-bundle resolveip flock coreutils-timeout ip-full nftables-json kmod-nft-tproxy kmod-wireguard wireguard-tools xray-core uhttpd qrencode'
@@ -96,14 +96,13 @@ for name, depends in PACKAGES.items():
     controls = archive([('control', control.encode(), 0o644), ('postinst', post.encode(), 0o755), ('prerm', pre.encode(), 0o755)])
     data = archive([(str(f.relative_to(stage)), f.read_bytes(), f.stat().st_mode & 0o777) for f in sorted(stage.rglob('*')) if f.is_file()])
     (DIST / f'{name}_{VERSION}-1_all.ipk').write_bytes(archive([('debian-binary', b'2.0\n', 0o644), ('data.tar.gz', data, 0o644), ('control.tar.gz', controls, 0o644)]))
-    arguments = ['docker', 'exec', 'overwall-openwrt-builder', '/work/sdk/staging_dir/host/bin/apk', 'mkpkg']
+    arguments = ['docker', 'run', '--rm', '--platform', 'linux/amd64', '-v', f'{ROOT}:/work',
+                 'ubuntu:24.04', '/work/sdk/staging_dir/host/bin/apk', 'mkpkg']
     for key, value in [('name', name), ('version', VERSION + '-r1'), ('arch', 'noarch'), ('license', 'Apache-2.0'), ('description', 'Overwall VPN for LuCI'), ('url', 'https://overwall.online'), ('depends', depends)]:
         arguments += ['--info', f'{key}:{value}']
     arguments += ['--files', '/work/' + str(stage.relative_to(ROOT)), '--output', f'/work/dist/{name}-{VERSION}-r1.apk']
     arguments += ['--script', 'post-install:/work/' + str((scripts / 'postinst').relative_to(ROOT)), '--script', 'post-upgrade:/work/' + str((scripts / 'postinst').relative_to(ROOT)), '--script', 'pre-deinstall:/work/' + str((scripts / 'prerm').relative_to(ROOT))]
     subprocess.run(arguments, check=True)
-    # The reusable SDK builder may be mounted from a different checkout.
-    subprocess.run(['docker', 'cp', f'overwall-openwrt-builder:/work/dist/{name}-{VERSION}-r1.apk', str(DIST / f'{name}-{VERSION}-r1.apk')], check=True)
 checksums = []
 for package in sorted(DIST.glob('*')):
     if package.suffix in ['.ipk', '.apk']:
