@@ -67,4 +67,9 @@ function external(url) {
 	if (response.status != 200) die('Subscription server returned an error; redirects are not followed');
 	return response;
 }
-export { ORIGIN, api, external, background };
+function latestRelease() {
+	let response = request(ORIGIN + '/downloads/openwrt/installers/latest.json', 'GET');
+	if (response.status != 200 || length(response.data) > 1024) die('Release information unavailable');
+	return json(response.data);
+}
+export { ORIGIN, api, external, background, latestRelease };

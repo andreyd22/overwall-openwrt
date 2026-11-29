@@ -1,9 +1,9 @@
 #!/bin/sh
 umask 077
 mkdir -p /var/lock /var/run/overwall
-if [ "$1" = status ]; then
- exec /usr/bin/ucode /usr/share/ucode/overwall/cli.uc status
-fi
+case "$1" in
+ status|release_info) exec /usr/bin/ucode /usr/share/ucode/overwall/cli.uc "$1" ;;
+esac
 marker=
 case "$1" in
  tick|boot) ;;

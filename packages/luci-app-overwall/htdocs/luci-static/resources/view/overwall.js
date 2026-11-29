@@ -7,6 +7,7 @@
 'require network';
 
 var getStatus = rpc.declare({ object: 'luci.overwall', method: 'status', expect: {}, timeout: 120000 });
+var getRelease = rpc.declare({ object: 'luci.overwall', method: 'release', expect: {}, timeout: 10000 });
 var execute = rpc.declare({ object: 'luci.overwall', method: 'command', params: ['action', 'data'], expect: {}, timeout: 120000 });
 var getJob = rpc.declare({ object: 'luci.overwall', method: 'job', params: ['id'], expect: {}, timeout: 10000 });
 var states = { connected: _('Подключено'), disconnected: _('Отключено'), restricted: _('Доступ ограничен'), error: _('Ошибка подключения') };
@@ -20,13 +21,19 @@ return view.extend({
 		return execute(action, JSON.stringify(data || {})).then(L.bind(function(result) {
 			if (result.error) throw new Error(result.error);
 			if (!result.job_id) return result;
-			var deadline = Date.now() + 190000;
+			var deadline = Date.now() + (action === 'upgrade' ? 480000 : 190000);
+			var next = function() {
+				if (Date.now() > deadline) throw new Error(_('Операция не завершилась. Проверьте состояние перед повтором.'));
+				return new Promise(function(resolve) { setTimeout(resolve, 700); }).then(check);
+			};
 			var check = function() {
 				return getJob(result.job_id).then(function(job) {
 					if (job.error) throw new Error(job.error);
 					if (job.done) { if (job.result.error) throw new Error(job.result.error); return job.result; }
-					if (Date.now() > deadline) throw new Error(_('Операция не завершилась. Проверьте состояние VPN перед повтором.'));
-					return new Promise(function(resolve) { setTimeout(resolve, 700); }).then(check);
+					return next();
+				}, function(error) {
+					if (action !== 'upgrade') throw error;
+					return next();
 				});
 			};
 			return check();
@@ -103,6 +110,34 @@ return view.extend({
 			this.status = status;
 			if ((changed || force === true) && !this.settingsDirty && (!this.searchFocused || force === true)) this.draw();
 		}, this));
+	},
+	checkRelease: function() {
+		if (this.releaseCheck) return this.releaseCheck;
+		this.releaseCheck = getRelease().then(L.bind(function(release) {
+			this.release = release && release.installed ? release : null;
+		}, this), L.bind(function() {
+			this.release = null;
+		}, this)).finally(L.bind(function() {
+			this.releaseCheck = null;
+			if (!this.settingsDirty && !this.searchFocused) this.draw();
+		}, this));
+		return this.releaseCheck;
+	},
+	installRelease: function() {
+		if (!this.release || !this.release.available || !window.confirm(_('Установить обновление Overwall? VPN может кратковременно прерваться.'))) return;
+		return this.act('upgrade').then(function() { window.location.reload(); });
+	},
+	releasePanel: function() {
+		var status = this.busyAction === 'upgrade' ? _('Устанавливаем обновление…') :
+			this.release && this.release.available ? _('Доступна версия ') + this.release.latest :
+			this.release ? _('Установлена актуальная версия ') + this.release.installed :
+			this.release === undefined ? _('Проверяем версию…') : _('Не удалось проверить версию.');
+		return E('div', { 'class': 'ow-panel' }, [E('h4', {}, _('Обновление Overwall')),
+			E('p', { role: 'status' }, status),
+			E('div', { 'class': 'ow-actions' }, [
+				this.button(_('Проверить обновления'), this.checkRelease, false),
+				this.release && this.release.available ? this.button(_('Установить обновление'), this.installRelease, true) : null
+			])]);
 	},
 	setTab: function(tab) {
 		if (this.settingsDirty && tab !== 'settings' && !window.confirm(_('Не сохранять изменения настроек?'))) return;
@@ -182,7 +217,7 @@ return view.extend({
 		var choices = this.networks.filter(function(net) { return !['wan', 'wan6', 'loopback', 'ow_wg'].includes(net.getName()); }).map(function(net) { return E('option', { value: net.getName() }, net.getName() === 'lan' ? _('Основная сеть (LAN)') : net.getName()); });
 		var lan = E('select', { id: 'ow-network', name: 'protected-network', disabled: status.state !== 'disconnected' ? '' : null, change: L.bind(function(event) { draft.network = event.target.value; this.settingsDirty = true; }, this) }, choices); lan.value = draft.network;
 		var auto = E('input', { type: 'checkbox', name: 'autostart', change: L.bind(function(event) { draft.autostart = event.target.checked; this.settingsDirty = true; }, this) }); auto.checked = !!draft.autostart;
-		return E('div', { 'class': 'ow-settings' }, [E('div', { 'class': 'ow-section-heading' }, E('div', {}, [E('h3', {}, _('Сеть и автозапуск')), E('p', {}, _('VPN применяется ко всем устройствам выбранной сети.'))])), E('div', { 'class': 'ow-field' }, [E('label', { 'for': 'ow-network' }, _('Какие устройства подключать через VPN')), lan, E('p', {}, status.state !== 'disconnected' ? _('Сначала отключите VPN, чтобы изменить сеть.') : _('Для гостевой сети выберите её имя из списка.'))]), E('label', { 'class': 'ow-check' }, [auto, E('div', {}, [E('strong', {}, _('Подключаться после перезагрузки')), E('p', {}, _('Роутер автоматически восстановит последнее выбранное подключение.'))])]), E('div', { 'class': 'ow-panel' }, [E('h4', {}, _('Защита при обрыве соединения')), E('p', { 'class': 'ow-muted ow-small', style: 'margin-top:8px' }, _('Прямой выход в интернет блокируется, если VPN перестал работать. IPv6 выбранной сети также блокируется. Для обычного интернета явно отключите VPN.'))]), E('div', { 'class': 'ow-actions', style: 'margin-top:18px' }, this.button(_('Сохранить настройки'), function() { return this.act('settings', { network: draft.network, autostart: draft.autostart }).then(L.bind(function() { this.settingsDirty = false; this.settingsDraft = null; }, this)); }, true))]);
+		return E('div', { 'class': 'ow-settings' }, [E('div', { 'class': 'ow-section-heading' }, E('div', {}, [E('h3', {}, _('Сеть и автозапуск')), E('p', {}, _('VPN применяется ко всем устройствам выбранной сети.'))])), E('div', { 'class': 'ow-field' }, [E('label', { 'for': 'ow-network' }, _('Какие устройства подключать через VPN')), lan, E('p', {}, status.state !== 'disconnected' ? _('Сначала отключите VPN, чтобы изменить сеть.') : _('Для гостевой сети выберите её имя из списка.'))]), E('label', { 'class': 'ow-check' }, [auto, E('div', {}, [E('strong', {}, _('Подключаться после перезагрузки')), E('p', {}, _('Роутер автоматически восстановит последнее выбранное подключение.'))])]), E('div', { 'class': 'ow-panel' }, [E('h4', {}, _('Защита при обрыве соединения')), E('p', { 'class': 'ow-muted ow-small', style: 'margin-top:8px' }, _('Прямой выход в интернет блокируется, если VPN перестал работать. IPv6 выбранной сети также блокируется. Для обычного интернета явно отключите VPN.'))]), E('div', { 'class': 'ow-actions', style: 'margin-top:18px' }, this.button(_('Сохранить настройки'), function() { return this.act('settings', { network: draft.network, autostart: draft.autostart }).then(L.bind(function() { this.settingsDirty = false; this.settingsDraft = null; }, this)); }, true)), this.releasePanel()]);
 	},
 	draw: function() {
 		var status = this.status, sources = status.sources || [], account = sources.find(function(source) { return source.kind === 'overwall'; });
@@ -215,6 +250,8 @@ return view.extend({
 		this.root = E('div', { 'class': 'ow-app' }); this.draw();
 		window.addEventListener('beforeunload', L.bind(function(event) { if (this.settingsDirty) { event.preventDefault(); event.returnValue = ''; } }, this));
 		poll.add(L.bind(this.update, this), 10);
+		poll.add(L.bind(this.checkRelease, this), 300);
+		this.checkRelease();
 		return this.root;
 	}
 });
