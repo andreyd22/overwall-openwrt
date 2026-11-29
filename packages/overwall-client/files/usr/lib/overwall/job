@@ -14,3 +14,6 @@ fi
 [ -s "$result.new" ] || printf '%s\n' '{"error":"Operation timed out; inspect VPN status before retrying."}' >"$result.new"
 mv "$result.new" "$result"
 rm -f "$input"
+if [ "$action" = upgrade ] && [ "$(jsonfilter -i "$result" -e '@.success')" = true ]; then
+ /etc/init.d/rpcd reload >/dev/null 2>&1
+fi

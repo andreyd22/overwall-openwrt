@@ -2,7 +2,7 @@
 umask 077
 mkdir -p /var/lock /var/run/overwall
 case "$1" in
- status|release_info) exec /usr/bin/ucode /usr/share/ucode/overwall/cli.uc "$1" ;;
+ status|release_info|installed_release) exec /usr/bin/ucode /usr/share/ucode/overwall/cli.uc "$1" ;;
 esac
 marker=
 case "$1" in

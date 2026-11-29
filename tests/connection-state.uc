@@ -29,4 +29,9 @@ check(command('status').state=='connected' && !command('status').portal,'refille
 network.controls(false,'vless_process_unavailable',false);
 tick(); tick(); tick();
 check(command('status').portal.reason=='vless_process_unavailable','daemon failure has a distinct reason');
+check(!command('status').vpn_address,'a VLESS connection has no WireGuard address');
+store.write('connection',{state:'connected',protocol:'wireguard'},true);
+check(command('status').vpn_address=='10.23.1.42','active WireGuard returns its interface address');
+store.remove('connection',true);
+check(!command('status').vpn_address,'disconnected VPN has no interface address');
 print('PASS: no takeover on probe failure, WAN and Xray causes, resume, quota and WireGuard availability\n');

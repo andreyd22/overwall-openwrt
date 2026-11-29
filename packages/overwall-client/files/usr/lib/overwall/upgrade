@@ -4,7 +4,10 @@ if info=$(/usr/bin/overwall release_info) &&
    [ "$(printf '%s' "$info" | jsonfilter -e '@.available')" = true ] &&
    version=$(printf '%s' "$info" | jsonfilter -e '@.latest'); then
  if sh /usr/lib/overwall/installer --release "$version" >/var/run/overwall/update.log 2>&1 &&
-    [ "$(/usr/bin/overwall status | jsonfilter -e '@.version')" = "$version" ]; then
+    installed=$(/usr/bin/overwall installed_release) &&
+    [ "$(printf '%s' "$installed" | jsonfilter -e '@.runtime')" = "$version" ] &&
+    [ "$(printf '%s' "$installed" | jsonfilter -e '@.client')" = "$version" ] &&
+    [ "$(printf '%s' "$installed" | jsonfilter -e '@.luci')" = "$version" ]; then
   printf '%s\n' '{"success":true}'
  else
   printf '%s\n' '{"error":"Обновление прервалось. Подробности в /var/run/overwall/update.log."}'

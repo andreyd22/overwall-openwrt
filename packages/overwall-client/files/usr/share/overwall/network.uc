@@ -10,6 +10,16 @@ function section(uci, config, kind, id, values) {
 }
 function call(args) { return store.run(args); }
 function quiet(args) { try { store.run(args); return true; } catch (_) { return false; } }
+function primaryIPv4(info) {
+	let address = info['ipv4-address']?.[0]?.address;
+	return match(address || '', /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) ? address : null;
+}
+function wireguardAddress() {
+	try {
+		let info = json(call(['/bin/ubus', '-t', '2', 'call', 'network.interface.ow_wg', 'status']));
+		return info?.up ? primaryIPv4(info) : null;
+	} catch (_) { return null; }
+}
 function selected() {
 	let state = store.state(), name = state.network;
 	if (!match(name || '', /^[a-zA-Z0-9_]{1,32}$/) || index(['wan', 'wan6', 'loopback', 'ow_wg'], name) >= 0) die('Select a LAN or guest network');
@@ -22,8 +32,7 @@ function selected() {
 		if (index(networks, name) >= 0) zone = section.name;
 	});
 	if (!zone || !match(zone, /^[a-zA-Z0-9_]{1,32}$/)) die('Selected network needs a firewall zone');
-	let address = info['ipv4-address']?.[0]?.address;
-	return { name, device, zone, address: match(address || '', /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) ? address : null };
+	return { name, device, zone, address: primaryIPv4(info) };
 }
 function rules(content) {
 	let path = store.RUN + '/firewall.nft';
@@ -201,4 +210,4 @@ function vlessFault() {
  if (!quiet(['/etc/init.d/overwall-tunnel', 'running'])) return 'vless_process_unavailable';
  return null;
 }
-export { selected, guard, connect, stop, portal, closePortal, diagnostic, healthy, wanRouteAvailable, vlessFault };
+export { selected, guard, connect, stop, portal, closePortal, diagnostic, healthy, wanRouteAvailable, vlessFault, wireguardAddress };
