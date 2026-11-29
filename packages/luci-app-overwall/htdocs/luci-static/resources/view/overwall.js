@@ -31,7 +31,8 @@ return view.extend({
 			};
 			return check();
 		}, this)).catch(function(error) {
-			ui.addNotification(null, E('p', { role: 'alert' }, error.message), 'error'); throw error;
+			if (visual) ui.addNotification(null, E('p', { role: 'alert' }, error.message), 'error');
+			throw error;
 		}).finally(L.bind(function() { if (visual) { this.busyAction = null; if (this.root && !this.settingsDirty) this.draw(); } }, this));
 	},
 	button: function(label, fn, primary, options) {
@@ -63,12 +64,22 @@ return view.extend({
 		return this.act('pair').then(L.bind(function(pair) {
 			var uri = new URL(pair.verification_uri);
 			if (uri.origin !== 'https://overwall.online' || uri.pathname !== '/client/tv/activate') throw new Error(_('Некорректный адрес подтверждения'));
-			var expires = Date.now() + pair.expires_in * 1000, cancelled = false;
+			var expires = Date.now() + pair.expires_in * 1000, cancelled = false, accepted = false;
 			var hint = E('p', { 'class': 'ow-help', role: 'status', 'aria-live': 'polite' }, _('После подтверждения серверы появятся автоматически.'));
 			var tick = L.bind(function() {
 				if (cancelled) return;
 				if (Date.now() > expires) { hint.textContent = _('Код истёк. Закройте окно и запросите новый.'); poll.remove(tick); return; }
-				return this.act('pair_poll').then(L.bind(function(result) { if (result.success) { cancelled = true; poll.remove(tick); ui.hideModal(); return this.update(); } }, this));
+				var confirmation = accepted ? Promise.resolve({ success: true }) : this.act('pair_poll');
+				return confirmation.then(L.bind(function(result) {
+					if (!result.success || cancelled) return;
+					accepted = true;
+					return this.update(true).then(function() {
+						if (cancelled) return;
+						cancelled = true; poll.remove(tick); ui.hideModal();
+					});
+				}, this)).catch(function() {
+					if (!cancelled) hint.textContent = _('Не удалось обновить данные. Повторяем проверку…');
+				});
 			}, this);
 			ui.showModal(_('Подключите аккаунт Overwall'), [E('div', { 'class': 'ow-modal' }, [E('p', { 'class': 'ow-help' }, _('Отсканируйте QR-код камерой телефона или откройте сайт. Войдите в свой аккаунт и подтвердите совпадающий код.')), E('div', { 'class': 'ow-pair' }, [pair.qr_svg ? E('img', { alt: _('QR-код для входа в Overwall'), width: 180, height: 180, src: 'data:image/svg+xml;base64,' + btoa(pair.qr_svg) }) : '', E('div', {}, [E('p', { 'class': 'ow-help' }, _('Код на этом роутере')), E('p', { 'class': 'ow-pair-code' }, pair.user_code), E('a', { 'class': 'ow-btn ow-primary', href: uri.href, target: '_blank', rel: 'noopener noreferrer' }, _('Открыть сайт для входа ↗'))])]), hint, E('div', { 'class': 'ow-actions' }, this.button(_('Закрыть'), function() { cancelled = true; poll.remove(tick); ui.hideModal(); }, false, { className: 'ow-quiet' }))])]);
 			poll.add(tick, Math.max(5, pair.poll_interval));
@@ -86,11 +97,11 @@ return view.extend({
 		return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(Number(value) / 1073741824);
 	},
 	badge: function(label, kind) { return E('span', { 'class': 'ow-badge ' + (kind ? 'is-' + kind : '') }, label); },
-	update: function() {
+	update: function(force) {
 		return getStatus().then(L.bind(function(status) {
 			var changed = JSON.stringify(status) !== JSON.stringify(this.status);
 			this.status = status;
-			if (changed && !this.settingsDirty && !this.searchFocused) this.draw();
+			if ((changed || force === true) && !this.settingsDirty && (!this.searchFocused || force === true)) this.draw();
 		}, this));
 	},
 	setTab: function(tab) {

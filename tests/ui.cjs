@@ -11,6 +11,7 @@ window.confirm = () => true;
 let state = { state: 'disconnected', network: 'lan', sources: [], signed_in: false, autostart: false };
 const commands = [], jobs = new Map(), notices = [];
 let pairURL = 'https://overwall.online/client/tv/activate?id=fixture';
+let statusUnavailable = false, pairingApproved = false;
 function E(tag, attrs, content) {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -24,7 +25,8 @@ function E(tag, attrs, content) {
   }
   append(content); return element;
 }
-const poll = { add() {}, remove() {} };
+const polls = new Map();
+const poll = { add(fn, interval) { polls.set(fn, interval); }, remove(fn) { polls.delete(fn); } };
 const ui = {
   createHandlerFn: (context, fn) => event => fn.call(context, event),
   addNotification: (_, message) => notices.push(message.textContent),
@@ -32,11 +34,15 @@ const ui = {
   hideModal: () => document.getElementById('test-modal')?.remove()
 };
 const rpc = { declare: spec => async (...args) => {
-  if (spec.method === 'status') return structuredClone(state);
+  if (spec.method === 'status') {
+    if (statusUnavailable) throw new Error('Status unavailable');
+    return structuredClone(state);
+  }
   if (spec.method === 'job') return { done: true, result: jobs.get(args[0]) };
   const [action, data] = args; commands.push({ action, data: JSON.parse(data) });
   const id = String(commands.length);
-  jobs.set(id, action === 'pair' ? { user_code: 'FIXTURE', verification_uri: pairURL, expires_in: 300, poll_interval: 5, qr_svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' } : { success: true });
+  jobs.set(id, action === 'pair' ? { user_code: 'FIXTURE', verification_uri: pairURL, expires_in: 300, poll_interval: 5, qr_svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' } :
+    action === 'pair_poll' && !pairingApproved ? { pending: true } : { success: true });
   return { job_id: id };
 } };
 const L = { resource: value => '/luci-static/resources/' + value, bind: (fn, self) => fn.bind(self) };
@@ -69,7 +75,23 @@ async function click(label) {
   await click('Войти в аккаунт');
   assert.match(document.getElementById('test-modal').querySelector('img').src, /^data:image\/svg\+xml;base64,/);
   assert.equal(document.getElementById('test-modal').querySelector('a').origin, 'https://overwall.online');
-  ui.hideModal(); pairURL = 'https://attacker.invalid/client/tv/activate?id=fixture';
+  const confirmPair = [...polls].find(([, interval]) => interval === 5)[0];
+  await confirmPair();
+  assert.ok(document.getElementById('test-modal'));
+  pairingApproved = true;
+  statusUnavailable = true;
+  await confirmPair();
+  assert.match(document.getElementById('test-modal').textContent, /Повторяем проверку/);
+  const commandCount = commands.length;
+  statusUnavailable = false;
+  state.signed_in = true;
+  state.sources.push({ id: 'account', name: 'Overwall', kind: 'overwall', email: 'fixture@example.com', nodes: [] });
+  await confirmPair();
+  assert.equal(commands.length, commandCount, 'retry the status request without repeating pairing');
+  assert.equal(document.getElementById('test-modal'), null);
+  assert.match(screen.root.textContent, /fixture@example.com/);
+  assert.equal(polls.has(confirmPair), false);
+  pairURL = 'https://attacker.invalid/client/tv/activate?id=fixture';
   await assert.rejects(screen.pairDialog(), /Некорректный адрес/);
   assert.equal(notices.length, 0);
   screen.setTab('settings');
