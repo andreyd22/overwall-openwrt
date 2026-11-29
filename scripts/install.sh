@@ -55,6 +55,20 @@ apk_size() {
   if(factor) {print int(n*factor+1); found=1; exit}
  } END {if(!found) exit 1}'
 }
+apk_sizes() {
+ awk -v wanted="$1" -v version="$2" '
+  BEGIN {RS=""; FS="\n"}
+  {p="";v="";s="";d=0; for(i=1;i<=NF;i++) {
+   if($i ~ /^Name: /) p=substr($i,7);
+   if($i ~ /^Version: /) v=substr($i,10);
+   if($i ~ /^Installed-Size: /) s=substr($i,17);
+   if($i ~ /^File-Size: /) d=substr($i,12);
+  }
+  if(p==wanted && v==version && s ~ /^[0-9]+$/ && d ~ /^[0-9]+$/ && d+0>0) {
+   print int((s+1023)/1024), int((d+1023)/1024); found=1; exit
+  }}
+  END {if(!found) exit 1}'
+}
 storage_check() {
  available=$(free_kib "$disk")
  temporary=$(free_kib "$work")
@@ -76,7 +90,15 @@ storage_check() {
 case "$DISTRIB_RELEASE" in
  25.12.*) manager=apk ;;
  24.10.*) manager=opkg ;;
- *) fail 'Поддерживаются стабильные OpenWrt 25.12.x и 24.10.x. Snapshot и сторонние прошивки не проверены.' ;;
+ SNAPSHOT)
+  [ "${DISTRIB_ID:-}" = OpenWrt ] &&
+   [ "${DISTRIB_TARGET:-}" = mediatek/filogic ] &&
+   [ "${DISTRIB_ARCH:-}" = aarch64_cortex-a53 ] ||
+   fail 'Установка на Snapshot доступна для OpenWrt mediatek/filogic (aarch64_cortex-a53). Для других платформ используйте стабильную OpenWrt 25.12.x или 24.10.x.'
+  manager=apk
+  printf 'OpenWrt Snapshot %s, ядро %s. Совместимость зависит от наличия пакетов для этой сборки.\n' "${DISTRIB_REVISION:-неизвестно}" "$(uname -r)"
+  ;;
+ *) fail 'Поддерживаются OpenWrt 25.12.x, 24.10.x и Snapshot для mediatek/filogic (aarch64_cortex-a53).' ;;
 esac
 ram=$(awk '/MemTotal:/{print $2}' /proc/meminfo)
 [ "$ram" -ge 220000 ] || fail 'Нужно не менее 256 МБ RAM.'
@@ -104,7 +126,12 @@ HLCRNQV8D27lhDECVlUsnTQEz+mBja9UmqSX/q0yo6FrUvnyQ1jIleAvzQ==
 -----END PUBLIC KEY-----
 APKKEY
  printf '%s\n' "$base/25.12/packages.adb" > /etc/apk/repositories.d/overwall.list
- apk update || fail "$repo_error"
+ if ! apk update; then
+  if [ "$DISTRIB_RELEASE" = SNAPSHOT ]; then
+   fail "$repo_error Если официальный каталог kmods вашей сборки недоступен, потребуется свежая сборка Snapshot для вашего роутера. Пакеты ещё не устанавливались."
+  fi
+  fail "$repo_error"
+ fi
 else
  mkdir -p /etc/opkg/keys
  key=$work/key
@@ -150,6 +177,12 @@ while read -r name version; do
     *) fail "Репозиторий не сообщил установленный размер $name ($version). Без достоверного расчёта установка остановлена. Обновите feeds и повторите." ;;
    esac
   fi
+ elif [ "$DISTRIB_RELEASE" = SNAPSHOT ]; then
+  apk query --format default --from repositories --all-matches --fields name,version,installed-size,file-size "$name" > "$work/info" ||
+   fail "Не удалось прочитать метаданные пакета $name."
+  sizes=$(apk_sizes "$name" "$version" < "$work/info") ||
+   fail "Не удалось определить размеры пакета $name ($version) в репозитории. Пакеты ещё не устанавливались."
+  set -- $sizes; size=$1; compressed=$2
  else
   apk info --size "$name=$version" > "$work/info" || fail "Не удалось прочитать размер пакета $name."
   size=$(apk_size < "$work/info") || fail "Не удалось определить установленный размер $name. Установка остановлена; пакеты ещё не устанавливались."
@@ -173,6 +206,8 @@ fi
 echo 'Места достаточно. Устанавливаю Overwall VPN…'
 if [ "$manager" = opkg ]; then
  opkg --tmp-dir "$work" install luci-app-overwall && installed=1 || installed=0
+elif [ "$DISTRIB_RELEASE" = SNAPSHOT ]; then
+ apk add luci-app-overwall && installed=1 || installed=0
 else
  apk add --no-cache luci-app-overwall && installed=1 || installed=0
 fi

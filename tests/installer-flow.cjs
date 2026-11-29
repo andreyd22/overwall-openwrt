@@ -10,7 +10,9 @@ function scenario(name, options = {}) {
  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'overwall-installer-flow-'));
  try {
   for (const dir of ['etc/opkg', 'etc/init.d', 'overlay/upper', 'var/opkg-lists', 'usr/bin']) fs.mkdirSync(path.join(tmp, dir), { recursive: true });
-  fs.writeFileSync(path.join(tmp, 'etc/openwrt_release'), `DISTRIB_RELEASE=${options.apk ? '25.12.6' : '24.10.8'}\n`);
+  const release = options.snapshot ? 'SNAPSHOT' : options.apk ? '25.12.6' : '24.10.8';
+  fs.writeFileSync(path.join(tmp, 'etc/openwrt_release'),
+   `DISTRIB_RELEASE=${release}\nDISTRIB_ID=OpenWrt\nDISTRIB_TARGET=${options.target ?? 'mediatek/filogic'}\nDISTRIB_ARCH=aarch64_cortex-a53\nDISTRIB_REVISION=r38618-9f5cd5e03c\n`);
   fs.writeFileSync(path.join(tmp, 'etc/opkg.conf'), '');
   fs.writeFileSync(path.join(tmp, 'meminfo'), 'MemTotal: 256000 kB\n');
   fs.writeFileSync(path.join(tmp, 'etc/init.d/v2raya'), '', {mode:0o755});
@@ -22,7 +24,7 @@ function scenario(name, options = {}) {
   const wrapper = `
 set -eu
 id() { echo 0; }
-uname() { echo aarch64; }
+uname() { if [ "$1" = -r ]; then echo 6.18.64; else echo aarch64; fi; }
 df() { case "$2" in */overlay) n=${options.free ?? 30720};; *) n=${options.temporary ?? 65536};; esac; printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\nmock 100000 0 %s 0%% /\\n' "$n"; }
 opkg_key() { return 0; }
 opkg() {
@@ -35,10 +37,12 @@ opkg() {
 }
 apk() {
  case "$1 $2" in
- 'update ') return 0;;
- 'add --simulate') cat '${tmp}/plan'; return 0;;
+ 'update ') return ${options.repoError ? 1 : 0};;
+ 'add --simulate') cat '${tmp}/plan'; return ${options.planError ? 1 : 0};;
  'info --size') printf 'luci-app-overwall installed size:\\n32 KiB\\n'; return 0;;
+ 'query --format') printf 'Name: luci-app-overwall\\nVersion: 0.1.2-r1\\nInstalled-Size: 32768\\nFile-Size: 15000\\n'; return 0;;
  'add --no-cache') echo installed > '${tmp}/installed'; return 0;;
+ 'add luci-app-overwall') echo installed > '${tmp}/installed'; return 0;;
  *) echo 'Unexpected apk call' >&2; return 98;;
  esac
 }
@@ -67,4 +71,9 @@ scenario('new core exceeds 30 MiB with reserve', {plan:'Installing xray-core (25
 scenario('repeat install', {plan:'Package luci-app-overwall (0.1.2-1) installed in root is up to date.',contains:['Все пакеты уже установлены']});
 scenario('install failure', {installError:true,fail:true,calledInstall:true,contains:['Часть зависимостей могла установиться']});
 scenario('25.12 APK padded plan', {apk:true});
+scenario('Filogic Snapshot installation', {apk:true,snapshot:true,contains:['r38618-9f5cd5e03c, ядро 6.18.64']});
+scenario('Filogic Snapshot check only', {apk:true,snapshot:true,check:true});
+scenario('other Snapshot target', {apk:true,snapshot:true,target:'armsr/armv8',fail:true,contains:['для OpenWrt mediatek/filogic']});
+scenario('Snapshot feed unavailable', {apk:true,snapshot:true,repoError:true,fail:true,contains:['каталог kmods']});
+scenario('Snapshot kernel mismatch', {apk:true,snapshot:true,planError:true,plan:'ERROR: unable to select packages: kernel',fail:true,contains:['kernel/kmod']});
 console.log(`${count} installer flow scenarios passed`);
