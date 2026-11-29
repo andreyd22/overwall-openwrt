@@ -43,7 +43,7 @@ apk() {
  'add --simulate') cat '${tmp}/plan'; return ${options.planError ? 1 : 0};;
  'query --format') printf 'Name: luci-app-overwall\\nVersion: 0.1.2-r1\\nInstalled-Size: 32768\\nFile-Size: 15000\\n'; return 0;;
  'add --no-cache') echo installed > '${tmp}/installed'; return 0;;
- 'add luci-app-overwall>=${options.update ?? '0.1.3'}-r1') echo installed > '${tmp}/installed'; return 0;;
+ 'add luci-app-overwall>=${options.update ?? '0.1.4'}-r1') echo installed > '${tmp}/installed'; return 0;;
  *) echo 'Unexpected apk call' >&2; return 98;;
  esac
 }
@@ -79,7 +79,7 @@ scenario('Filogic Snapshot check only', {apk:true,snapshot:true,check:true});
 scenario('other Snapshot target', {apk:true,snapshot:true,target:'armsr/armv8',fail:true,contains:['для OpenWrt mediatek/filogic']});
 scenario('Snapshot feed unavailable', {apk:true,snapshot:true,repoError:true,fail:true,contains:['каталог kmods']});
 scenario('Snapshot kernel mismatch', {apk:true,snapshot:true,planError:true,plan:'ERROR: unable to select packages: kernel',fail:true,contains:['kernel/kmod']});
-scenario('Snapshot update selects the advertised signed feed', {apk:true,snapshot:true,update:'0.1.4'});
-scenario('Snapshot update restores the old feed on failure', {apk:true,snapshot:true,update:'0.1.4',repoError:true,fail:true});
-scenario('Invalid update version leaves the feed alone', {apk:true,snapshot:true,update:'../0.1.4',fail:true});
+scenario('Snapshot update selects the advertised signed feed', {apk:true,snapshot:true,update:'0.1.5'});
+scenario('Snapshot update restores the old feed on failure', {apk:true,snapshot:true,update:'0.1.5',repoError:true,fail:true});
+scenario('Invalid update version leaves the feed alone', {apk:true,snapshot:true,update:'../0.1.5',fail:true});
 console.log(`${count} installer flow scenarios passed`);

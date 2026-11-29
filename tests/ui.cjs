@@ -12,7 +12,7 @@ let state = { state: 'disconnected', network: 'lan', sources: [], signed_in: fal
 const commands = [], jobs = new Map(), notices = [];
 let pairURL = 'https://overwall.online/client/tv/activate?id=fixture';
 let statusUnavailable = false, pairingApproved = false;
-let releaseChecks = 0, offeredRelease = { installed: '0.1.3', latest: '0.1.3', available: false };
+let releaseChecks = 0, offeredRelease = { installed: '0.1.4', latest: '0.1.4', available: false };
 function E(tag, attrs, content) {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -108,11 +108,11 @@ async function click(label) {
   const occupied = screen.serverCard({ source: { id: 'managed', kind: 'overwall' }, index: 0, node: { protocol: 'wireguard', state: 'available', slot: '3', name: 'Occupied', ownership: { state: 'busy', name: 'Another device' } } });
   assert.ok(occupied.classList.contains('is-unavailable'), 'occupied slot must be dimmed');
   assert.ok(occupied.querySelector('button').disabled, 'occupied slot must not connect');
-  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.3/);
-  offeredRelease = { installed: '0.1.3', latest: '0.1.4', available: true };
+  assert.match(screen.root.textContent, /Установлена актуальная версия 0\.1\.4/);
+  offeredRelease = { installed: '0.1.4', latest: '0.1.5', available: true };
   const releasePoll = [...polls].find(([, interval]) => interval === 300)[0];
   await releasePoll();
-  assert.match(screen.root.textContent, /Доступна версия 0\.1\.4/);
+  assert.match(screen.root.textContent, /Доступна версия 0\.1\.5/);
   const beforeUpgrade = commands.length;
   window.confirm = () => false;
   await click('Установить обновление');

@@ -5,7 +5,7 @@ import * as parse from 'overwall.parse';
 import * as http from 'overwall.http';
 import * as network from 'overwall.network';
 
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 function isNewer(version, installed) {
 	let offered = split(version, '.'), current = split(installed, '.');
 	for (let i = 0; i < 3; i++) {
