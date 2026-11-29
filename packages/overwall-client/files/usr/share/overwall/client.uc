@@ -58,9 +58,11 @@ function drainRelease() {
  }
  store.remove('wg-binding'); store.remove('release-notice');
 }
-function stopOwned(discover) {
+function stopOwned(discover, keepAutostart) {
  let state = store.state(), source = current(state), node = source?.nodes[state.node || 0];
- state.autostart = false; state.protected = false; store.write('state', state);
+ if (!keepAutostart) state.autostart = false;
+ state.protected = false; store.write('state', state);
+ store.remove('boot-retry', true);
  network.closePortal(); network.stop(true); // Must confirm teardown before release.
  let receipt = store.read('wg-binding'), session = store.read('session');
  if (!receipt && session && (discover || (source?.kind == 'overwall' && node?.protocol == 'wireguard')))
@@ -72,7 +74,7 @@ function stopOwned(discover) {
   store.write('release-kick', { at: time() }, true);
  }
 }
-function connect() {
+function connect(booting) {
 	drainRelease();
 	let state = store.state(), source = current(state);
 	if (!source) die('Select a subscription or profile');
@@ -84,9 +86,15 @@ function connect() {
 		if (state.node_id) { node = null; for (let entry in source.nodes) if (entry.id == state.node_id) node = entry; }
 		else node = source.nodes[index];
 		if (!node) die('Server list changed; select a server again');
-		if (node.protocol == 'vless' && source.access.state != 'active') { network.portal(source.access.state); return; }
+		if (node.protocol == 'vless' && source.access.state != 'active') {
+			store.write('intent', { protocol: node.protocol }, true);
+			network.portal(source.access.state); return;
+		}
 		if (node.protocol == 'wireguard') {
-			if (source.wireguard.state == 'access_required') { network.portal('access_required'); return; }
+			if (source.wireguard.state == 'access_required') {
+				store.write('intent', { protocol: node.protocol }, true);
+				network.portal('access_required'); return;
+			}
             let session = store.read('session');
             // Persist intent before HTTP so a lost claim ACK is recoverable.
             store.write('wg-binding', { owner: session.device_id, account: source.user_id, installation: store.read('installation')?.id, pending: true, discover: true });
@@ -101,9 +109,32 @@ function connect() {
 		}
 	}
     try { network.closePortal(); network.connect(node); }
-    catch (e) { stopOwned(false); die('Connection failed'); }
-	store.remove('health', true); store.remove('notice', true);
+    catch (e) {
+     if (booting) {
+      network.guard('closed', state.device);
+      network.stop(false);
+     } else stopOwned(false, true);
+     die('Connection failed');
+    }
+	store.remove('health', true); store.remove('notice', true); store.remove('intent', true);
 	store.write('connection', { state: 'connected', source_id: source.id, node: index, protocol: node.protocol, checked_at: time() }, true);
+}
+function autostart() {
+	let state = store.state();
+	if (!state.autostart || !state.selected) {
+		store.remove('boot-retry', true);
+		return;
+	}
+	store.write('boot-retry', { pending: true }, true);
+	try {
+		let net = network.selected();
+		state.protected = true; state.device = net.device; store.write('state', state);
+		network.guard('closed', net.device);
+		connect(true);
+		store.remove('boot-retry', true);
+	} catch (_) {
+		// WAN and the account API can become available after procd starts.
+	}
 }
 function tick() {
  if (store.foregroundWaiting()) return;
@@ -111,6 +142,7 @@ function tick() {
  http.background();
  try { drainRelease(); } catch (_) { store.write('release-notice', { pending: true }); }
  if (store.foregroundWaiting()) return;
+	if (store.read('boot-retry', true)) { autostart(); return; }
 	let state = store.state(), connection = store.read('connection', true), source = current(state), portal = store.read('portal', true);
 	let last = store.read('poll', true);
 	if (last && time() - last.at < (portal ? 15 : 60)) return;
@@ -187,10 +219,10 @@ function command(action, input) {
 		for (let entry in state.sources) if (entry.id == input.id) source = entry;
 		if (!source || !source.nodes[int(input.node)]) die('Select a server');
 		let net = network.selected();
-        stopOwned(true); drainRelease(); state = store.state();
+        stopOwned(true, true); drainRelease(); state = store.state();
 		state.selected = source.id; state.node = int(input.node); state.node_id = source.nodes[state.node].id; state.protected = true; state.device = net.device; store.write('state', state);
 		network.guard('closed', net.device);
-		try { connect(); } catch (e) { stopOwned(false); store.write('connection', { state: 'error', source_id: source.id, protocol: source.nodes[state.node].protocol }, true); die('Connection failed'); }
+		try { connect(); } catch (e) { stopOwned(false, true); store.write('connection', { state: 'error', source_id: source.id, protocol: source.nodes[state.node].protocol }, true); die('Connection failed'); }
 		return { success: true };
 	}
  if (action == 'disconnect') { stopOwned(false); return { success: true, release_pending: !!store.read('wg-binding')?.pending }; }
@@ -207,10 +239,15 @@ function command(action, input) {
 		if (!pairing || pairing.expires_at <= time()) die('Pairing code expired');
 		if (pairing.next_poll > time()) return { pending: true };
 		pairing.next_poll = time() + 5; store.write('pairing', pairing, true);
-		let session;
-		try { session = http.api('/tv/token', { device_code: pairing.device_code, device_secret: pairing.device_secret }); } catch (_) { return { pending: true }; }
-		store.write('session', { ...session, refresh_at: time() + session.expires_in - 60 }); store.remove('pairing', true);
-		refreshAccount(); return { success: true };
+		if (!pairing.accepted) {
+			let session;
+			try { session = http.api('/tv/token', { device_code: pairing.device_code, device_secret: pairing.device_secret }); } catch (_) { return { pending: true }; }
+			store.write('session', { ...session, refresh_at: time() + session.expires_in - 60 });
+			store.write('pairing', { accepted: true, expires_at: pairing.expires_at, next_poll: pairing.next_poll }, true);
+		}
+		refreshAccount();
+		store.remove('pairing', true);
+		return { success: true };
 	}
 	if (action == 'logout') {
 		let session = store.read('session');
@@ -224,7 +261,7 @@ function command(action, input) {
 		network.closePortal(); network.stop(false); store.remove('connection', true); return { success: true };
 	}
 	if (action == 'tick') { tick(); return { success: true }; }
-	if (action == 'boot') { if (state.autostart && state.selected) connect(); return { success: true }; }
+	if (action == 'boot') { http.background(); autostart(); return { success: true }; }
 	die('Unknown operation');
 }
 export { command };
