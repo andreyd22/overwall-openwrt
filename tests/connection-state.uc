@@ -1,0 +1,32 @@
+import { command } from 'overwall.client';
+import * as store from 'overwall.store';
+import * as network from 'overwall.network';
+import * as http from 'overwall.http';
+function check(value,hint) { if (!value) die(hint); }
+function tick() { store.remove('poll',true); command('tick'); }
+store.write('connection',{state:'connected',protocol:'vless'},true);
+tick(); tick(); tick();
+check(!store.read('portal',true) && command('status').diagnostic_address=='192.168.1.1', 'failed probes should offer read-only diagnostics');
+check(command('status').state=='connected' && network.starts()==0, 'failed probes must not stop or restart the tunnel');
+network.controls(true,null,false); tick();
+check(!command('status').diagnostic_address,'healthy probes clear diagnostics');
+network.controls(false,'wan_unavailable',false); http.controls('active','free','available',false); tick();
+check(command('status').portal.reason=='wan_unavailable', 'missing route should show its own cause');
+let calls=http.count();
+tick(); check(http.count()==calls,'no reconnect until WAN route returns');
+network.controls(false,null,true); http.controls('active','free','available',true); tick();
+check(command('status').portal.reason=='wan_unavailable','partially failed recovery restores the local page');
+network.controls(true,null,false); tick();
+check(command('status').state=='connected' && !command('status').portal,'restored WAN resumes VLESS');
+http.controls('traffic_exhausted','free','available',true); tick();
+check(command('status').portal.reason=='traffic_exhausted' && command('status').portal.wireguard,'free WG available when traffic exhausted');
+http.controls('traffic_exhausted','busy','available',true); tick();
+check(!command('status').portal.wireguard,'occupied WG not offered');
+http.controls('traffic_exhausted','free','access_required',true); tick();
+check(!command('status').portal.wireguard,'WG requires access');
+http.controls('active','free','available',true); tick();
+check(command('status').state=='connected' && !command('status').portal,'refilled VLESS recovers automatically');
+network.controls(false,'vless_process_unavailable',false);
+tick(); tick(); tick();
+check(command('status').portal.reason=='vless_process_unavailable','daemon failure has a distinct reason');
+print('PASS: no takeover on probe failure, WAN and Xray causes, resume, quota and WireGuard availability\n');

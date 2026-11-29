@@ -59,8 +59,20 @@ async function click(label) {
   assert.ok(button, `missing control ${label}`);
   button.click(); await new Promise(resolve => setImmediate(resolve));
 }
+async function diagnosticPage(data) {
+  const html = fs.readFileSync(path.join(__dirname, '../packages/overwall-client/files/usr/lib/overwall/portal.html'), 'utf8');
+  const preview = new JSDOM(html, { url:'http://portal-check.invalid/', runScripts:'outside-only' });
+  preview.window.fetch = async () => ({ ok:true, json:async () => data });
+  preview.window.eval(preview.window.document.querySelector('script').textContent);
+  await new Promise(resolve => setImmediate(resolve));
+  return preview;
+}
 (async () => {
-  document.body.append(screen.render([state, [{ getName: () => 'lan' }, { getName: () => 'wan' }]]));
+  document.body.append(screen.render([
+    state, [{ getName: () => 'lan' }, { getName: () => 'wan' }],
+    [{ getName: () => 'wan', getIPAddr: () => '100.64.1.2' }],
+    [{ getName: () => 'wan6', getIP6Addr: () => '2001:db8::2' }]
+  ]));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(releaseChecks, 1, 'opening the view checks the release automatically');
   assert.match(document.body.textContent, /Добавьте ссылку|Добавьте своё|Добавьте|Войдите в аккаунт Overwall/);
@@ -100,6 +112,8 @@ async function click(label) {
   await assert.rejects(screen.pairDialog(), /Некорректный адрес/);
   assert.equal(notices.length, 0);
   screen.setTab('settings');
+  assert.match(screen.root.textContent, /100\.64\.1\.2 · wan · CGNAT/);
+  assert.match(screen.root.textContent, /2001:db8::2 · wan6/);
   assert.equal(screen.root.querySelector('input[type=checkbox]').checked, false, 'false autostart must stay unchecked');
   screen.root.querySelector('input[type=checkbox]').click();
   await click('Сохранить настройки');
@@ -121,6 +135,19 @@ async function click(label) {
   await click('Установить обновление');
   assert.deepEqual(commands.at(-1), { action: 'upgrade', data: {} });
   assert.equal(notices.at(-1), 'Simulated package manager failure');
+  const exhausted = await diagnosticPage({ reason:'traffic_exhausted', wireguard:true, address:'192.168.1.1' });
+  const page = exhausted.window.document;
+  assert.match(page.querySelector('#reason').textContent, /Закончился доступный трафик VLESS/);
+  assert.equal(page.querySelector('#router').href, 'http://192.168.1.1/cgi-bin/luci/admin/services/overwall#wireguard');
+  assert.equal(page.querySelector('#router').hidden, false);
+  assert.equal(page.querySelector('#account').hidden, false);
+  exhausted.window.close();
+  const outage = await diagnosticPage({ reason:'wan_unavailable', wireguard:true, address:'evil.invalid' });
+  assert.match(outage.window.document.querySelector('#reason').textContent, /потерял маршрут/);
+  assert.equal(outage.window.document.querySelector('#router').hidden, true);
+  assert.equal(outage.window.document.querySelector('#account').hidden, true);
+  assert.doesNotMatch(outage.window.document.querySelector('#help').textContent, /WireGuard/);
+  outage.window.close();
   console.log('PASS: LuCI empty state, source import, queued connect, escaped names, local QR and fixed pairing origin');
   browser.window.close();
 })().catch(error => { console.error(error); process.exitCode = 1; });

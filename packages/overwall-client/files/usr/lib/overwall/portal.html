@@ -7,20 +7,51 @@
 <style>
 body{font:18px/1.6 system-ui;max-width:36rem;margin:10vh auto;padding:24px;background:#101725;color:#eef}
 a{display:inline-block;padding:16px;background:#70e5bc;color:#10201e;border-radius:12px;text-decoration:none}
-p{color:#c7d5de}a:focus-visible{outline:3px solid white;outline-offset:4px}
+p{color:#c7d5de}a:focus-visible{outline:3px solid white;outline-offset:4px}[hidden]{display:none}
 </style>
 <h1>Overwall VPN</h1>
 <p id="reason" role="status">Подключение ограничено или временно недоступно.</p>
-<p>Проверьте подписку или подключитесь к Overwall. Диагностика доступна администратору в панели роутера.</p>
-<a href="https://overwall.online/" rel="noreferrer">Открыть Overwall</a>
-<p id="redirect">Сайт откроется автоматически. Если переход не работает, используйте кнопку выше.</p>
+<p id="help">Откройте Overwall в панели роутера, чтобы проверить подключение.</p>
+<a id="router" hidden>Открыть панель роутера</a>
+<a id="account" href="https://overwall.online/" rel="noreferrer" hidden>Открыть личный кабинет</a>
 <script>
 'use strict';
-fetch('/reason.json', {cache:'no-store'}).then(function(response){return response.json();}).then(function(data){
- var reasons={traffic_exhausted:'Закончился доступный трафик VLESS.',expired:'Срок доступа закончился.',access_required:'Для выбранного подключения нужен действующий тариф.',blocked:'Доступ к аккаунту ограничен.',inactive:'Подключение сейчас недоступно.',connection_failed:'Не удалось проверить VPN-соединение. Это не означает, что закончился трафик.'};
- document.getElementById('reason').textContent=reasons[data.reason]||'Подключение временно недоступно.';
- if(data.reason!=='connection_failed') setTimeout(function(){window.location.replace('https://overwall.online/');},2500);
- else document.getElementById('redirect').textContent='Проверьте соединение в панели роутера. Своё подключение можно восстановить или заменить на Overwall.';
-}).catch(function(){document.getElementById('redirect').textContent='Сведения о соединении недоступны. Попробуйте открыть сайт кнопкой выше.';});
+fetch('/reason.json', {cache:'no-store'}).then(function(response) {
+ if (!response.ok) throw new Error('Diagnostic status unavailable');
+ return response.json();
+}).then(function(data) {
+ var reasons={
+  traffic_exhausted:'Закончился доступный трафик VLESS.',
+  expired:'Срок доступа закончился.',
+  access_required:'Для выбранного подключения нужен действующий тариф.',
+  blocked:'Доступ к аккаунту ограничен.',
+  inactive:'Подключение сейчас недоступно.',
+  connection_failed:'VPN не отвечает на проверку связи.',
+  wan_unavailable:'Роутер потерял маршрут в интернет.',
+  vless_process_unavailable:'Служба VLESS на роутере остановилась.',
+  vless_probe_failed:'Контрольные сайты не ответили через VLESS.'
+ };
+ var reason=document.getElementById('reason'), help=document.getElementById('help');
+ var router=document.getElementById('router'), account=document.getElementById('account');
+ var useWireGuard=data.reason==='traffic_exhausted' && data.wireguard===true;
+ reason.textContent=reasons[data.reason]||'Подключение временно недоступно.';
+ if (useWireGuard) {
+  help.textContent='Доступен WireGuard. Откройте LuCI и выберите свободный профиль WireGuard.';
+  router.textContent='Выбрать WireGuard в LuCI';
+ } else if (data.reason==='wan_unavailable') {
+  help.textContent='Проверьте WAN-подключение роутера. Overwall повторит попытку после восстановления сети.';
+ } else if (data.reason==='vless_process_unavailable') {
+  help.textContent='Overwall пытается восстановить VLESS. Состояние подключения доступно в LuCI.';
+ } else if (data.reason==='vless_probe_failed') {
+  help.textContent='Overwall продолжает использовать выбранный туннель и проверяет связь.';
+ }
+ if (/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(data.address||'')) {
+  router.href='http://'+data.address+'/cgi-bin/luci/admin/services/overwall'+(useWireGuard?'#wireguard':'');
+  router.hidden=false;
+ }
+ account.hidden=['traffic_exhausted','expired','access_required','blocked','inactive'].indexOf(data.reason)<0;
+}).catch(function() {
+ document.getElementById('help').textContent='Сведения о соединении пока недоступны. Откройте LuCI по адресу роутера.';
+});
 </script>
 </html>

@@ -22,7 +22,8 @@ function selected() {
 		if (index(networks, name) >= 0) zone = section.name;
 	});
 	if (!zone || !match(zone, /^[a-zA-Z0-9_]{1,32}$/)) die('Selected network needs a firewall zone');
-	return { name, device, zone };
+	let address = info['ipv4-address']?.[0]?.address;
+	return { name, device, zone, address: match(address || '', /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) ? address : null };
 }
 function rules(content) {
 	let path = store.RUN + '/firewall.nft';
@@ -47,7 +48,10 @@ function guard(mode, device, portalIPs) {
 		extra = 'set garden { type ipv4_addr; elements = { ' + join(', ', portalIPs) + ' }; }';
 		forward += `iifname "${device}" ip daddr @garden tcp dport 443 accept\n`;
 	}
-	if (mode == 'portal') pre = `chain portal_capture { type nat hook prerouting priority dstnat; policy accept; iifname "${device}" tcp dport 80 redirect to :2050; }`;
+	if (mode == 'portal') pre = `chain portal_capture { type nat hook prerouting priority dstnat; policy accept;
+		iifname "${device}" fib daddr type local return
+		iifname "${device}" tcp dport 80 redirect to :2050;
+	}`;
 	forward += `iifname "${device}" oifname "${device}" accept\niifname "${device}" reject with icmpx type admin-prohibited`;
 	rules(`flush table inet overwall\ntable inet overwall { ${extra}
 		${pre}
@@ -129,29 +133,51 @@ function connect(node) {
 	} else die('Unsupported VPN protocol');
 	store.write('tunnel', { protocol: node.protocol, network: net.name, device: net.device, started_at: time() }, true);
 }
-function portal(reason) {
-	let net = selected(); guard('closed', net.device); stop(false);
-	let addresses = [];
-	try {
-		for (let ip in split(trim(call(['/usr/bin/resolveip', '-4', '-t', '5', 'overwall.online'])), '\n')) if (match(ip, /^[0-9.]+$/)) push(addresses, ip);
-	} catch (_) {}
-	guard('portal', net.device, addresses);
-	store.write('portal', { reason, at: time() }, true);
+function localPage(net, reason, wireguard, captive) {
+	let details = { reason, wireguard: !!wireguard, address: net.address };
+	let key = captive ? 'portal' : 'diagnostic';
+	let old = store.read(key, true);
+	if (old?.reason == reason && old.wireguard == details.wireguard && old.address == details.address) return;
 	let uci = cursor();
-	section(uci, 'firewall', 'rule', 'ow_portal', { name: 'Overwall captive portal and DNS', src: net.zone, proto: 'tcp udp', dest_port: '53 2050', target: 'ACCEPT' });
+	section(uci, 'firewall', 'rule', 'ow_portal', { name: 'Overwall local diagnostic page', src: net.zone, proto: captive ? 'tcp udp' : 'tcp', dest_port: captive ? '53 2050' : '2050', target: 'ACCEPT' });
 	uci.commit('firewall'); call(['/etc/init.d/firewall', 'reload']);
 	fs.mkdir('/var/run/overwall-public', 0755); fs.chmod('/var/run/overwall-public', 0755);
 	fs.writefile('/var/run/overwall-public/index.html', fs.readfile('/usr/lib/overwall/portal.html'));
-	fs.writefile('/var/run/overwall-public/reason.json', sprintf('%J', { reason }));
+	fs.writefile('/var/run/overwall-public/reason.json', sprintf('%J', details));
 	fs.chmod('/var/run/overwall-public/index.html', 0644); fs.chmod('/var/run/overwall-public/reason.json', 0644);
 	call(['/etc/init.d/overwall-portal', 'restart']);
+	store.write(key, { ...details, at: time() }, true);
+}
+function portal(reason, wireguard) {
+	let net = selected();
+	let previous = store.read('portal', true);
+	if (previous && previous.reason == reason) {
+		localPage(net, reason, wireguard, true);
+		return;
+	}
+	if (store.read('diagnostic', true)) closePortal();
+	guard('closed', net.device); stop(false);
+	let addresses = [];
+	if (index(['connection_failed', 'wan_unavailable', 'vless_process_unavailable'], reason) < 0) {
+		try {
+			for (let ip in split(trim(call(['/usr/bin/resolveip', '-4', '-t', '5', 'overwall.online'])), '\n')) if (match(ip, /^[0-9.]+$/)) push(addresses, ip);
+		} catch (_) {}
+	}
+	guard('portal', net.device, addresses);
+	localPage(net, reason, wireguard, true);
+}
+function diagnostic() {
+	localPage(selected(), 'vless_probe_failed', false, false);
 }
 function closePortal() {
- if (store.read('portal', true)) {
+ let diagnosticOpen = store.read('diagnostic', true);
+ if (store.read('portal', true) || diagnosticOpen) {
   quiet(['/etc/init.d/overwall-portal', 'stop']);
   let uci = cursor(); uci.delete('firewall', 'ow_portal'); uci.commit('firewall');
+  if (diagnosticOpen) quiet(['/etc/init.d/firewall', 'reload']);
  }
  store.remove('portal', true);
+ store.remove('diagnostic', true);
 }
 
 function healthy(protocol) {
@@ -166,4 +192,13 @@ function healthy(protocol) {
  }
  return false;
 }
-export { selected, guard, connect, stop, portal, closePortal, healthy };
+function wanRouteAvailable() {
+ return quiet(['/sbin/ip', '-4', 'route', 'get', '1.1.1.1']) ||
+  quiet(['/sbin/ip', '-6', 'route', 'get', '2606:4700:4700::1111']);
+}
+function vlessFault() {
+ if (!wanRouteAvailable()) return 'wan_unavailable';
+ if (!quiet(['/etc/init.d/overwall-tunnel', 'running'])) return 'vless_process_unavailable';
+ return null;
+}
+export { selected, guard, connect, stop, portal, closePortal, diagnostic, healthy, wanRouteAvailable, vlessFault };
