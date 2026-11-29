@@ -60,7 +60,11 @@ async function click(label) {
   button.click(); await new Promise(resolve => setImmediate(resolve));
 }
 (async () => {
-  document.body.append(screen.render([state, [{ getName: () => 'lan' }, { getName: () => 'wan' }]]));
+  document.body.append(screen.render([
+    state, [{ getName: () => 'lan' }, { getName: () => 'wan' }],
+    [{ getName: () => 'wan', getIPAddr: () => '100.64.1.2' }],
+    [{ getName: () => 'wan6', getIP6Addr: () => '2001:db8::2' }]
+  ]));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(releaseChecks, 1, 'opening the view checks the release automatically');
   assert.match(document.body.textContent, /Добавьте ссылку|Добавьте своё|Добавьте|Войдите в аккаунт Overwall/);
@@ -100,6 +104,8 @@ async function click(label) {
   await assert.rejects(screen.pairDialog(), /Некорректный адрес/);
   assert.equal(notices.length, 0);
   screen.setTab('settings');
+  assert.match(screen.root.textContent, /100\.64\.1\.2 · wan · CGNAT/);
+  assert.match(screen.root.textContent, /2001:db8::2 · wan6/);
   assert.equal(screen.root.querySelector('input[type=checkbox]').checked, false, 'false autostart must stay unchecked');
   screen.root.querySelector('input[type=checkbox]').click();
   await click('Сохранить настройки');

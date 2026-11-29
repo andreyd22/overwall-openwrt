@@ -193,9 +193,17 @@ function tick() {
  if (connection?.state == 'connected' && !store.read('portal', true)) {
   let previous = store.read('health', true), good = network.healthy(connection.protocol);
   if (store.foregroundWaiting()) return;
+  let checked_at = time();
   let failures = good ? 0 : (previous?.failures || 0) + 1;
-  store.write('health', { failures, checked_at: time(), healthy: good }, true);
-  if (failures >= 3) {
+  let restart_at = good ? null : previous?.restart_at;
+  if (failures >= 3 && connection.protocol == 'vless') {
+   if (!restart_at || checked_at - restart_at >= 300) {
+    restart_at = checked_at;
+    network.restartVless();
+   }
+  }
+  store.write('health', { failures, checked_at, healthy: good, restart_at }, true);
+  if (failures >= 3 && connection.protocol != 'vless') {
    network.portal('connection_failed');
    store.write('connection', { ...connection, state: 'error', reason: 'connection_failed' }, true);
   }
@@ -207,6 +215,9 @@ function command(action, input) {
 	let state = store.state(); input = input || {};
 	if (action == 'status') {
 		let info = store.read('connection', true) || { state: 'disconnected' };
+		if (info.state == 'connected' && info.protocol == 'vless') {
+			info.vless_probe_failed = (store.read('health', true)?.failures || 0) >= 3;
+		}
 		return { ...info, version: VERSION, network: state.network, autostart: state.autostart, protected: !!state.protected, selected: state.selected, node: state.node || 0, signed_in: !!store.read('session'), portal: store.read('portal', true), release_pending: !!store.read('wg-binding')?.pending, notice: store.read('notice', true), sources: map(state.sources, source => ({ id: source.id, name: source.name, kind: source.kind, updated_at: source.updated_at, access: source.access, email: source.email, wireguard: source.wireguard ? {state:source.wireguard.state,traffic_unlimited:source.wireguard.traffic_unlimited,device_limit:source.wireguard.device_limit} : null, usage: source.usage, nodes: map(source.nodes, node => ({ name: node.name, protocol: node.protocol, slot: node.slot, location: node.location, ownership: node.ownership, state: node.state, details: node.configuration ? {address:node.configuration.interface.Address,dns:node.configuration.interface.DNS,endpoint:node.configuration.peers[0].Endpoint} : null })) })) };
 	}
 	if (action == 'add') {

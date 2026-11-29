@@ -166,4 +166,9 @@ function healthy(protocol) {
  }
  return false;
 }
-export { selected, guard, connect, stop, portal, closePortal, healthy };
+function restartVless() {
+ if (store.read('tunnel', true)?.protocol != 'vless' || !fs.stat(store.RUN + '/xray.json')?.size) return false;
+ // Keep the existing capture rules and fail-closed forwarding guard active.
+ return quiet(['/etc/init.d/overwall-tunnel', 'restart']);
+}
+export { selected, guard, connect, stop, portal, closePortal, healthy, restartVless };
